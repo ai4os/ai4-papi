@@ -52,7 +52,9 @@ JENKINS_TOKEN = papiconf.load_env("JENKINS_TOKEN")
 # Check conversions supported in ai4-metadata
 supported_profiles = [i.name for i in ai4_metadata.mapping.SupportedOutputProfiles]
 mappers = {
-    i: importlib.import_module(f"ai4_metadata.mapping.profiles.{i}")
+    i: importlib.import_module(
+        f"ai4_metadata.mapping.profiles.{'oaidc' if i == 'oai_dc' else i}"
+    )
     for i in supported_profiles
 }
 supported_accepts = []
@@ -248,7 +250,7 @@ class Catalog:
 
     @cached(
         cache=TTLCache(maxsize=1024, ttl=7 * 24 * 60 * 60),
-        key=lambda self, item_name, **kw: item_name,
+        key=lambda self, item_name, **kw: (self.repo, item_name),
     )
     def _get_metadata(
         self,
@@ -458,7 +460,7 @@ class Catalog:
         # Refresh metadata
         # We use "force=True" to also refresh Github info
         try:
-            self._get_metadata.cache.pop(item_name, None)
+            self._get_metadata.cache.pop((self.repo, item_name), None)
             self._get_metadata(item_name, force=True)
             return {"message": "Cache refreshed successfully"}
         except Exception as e:

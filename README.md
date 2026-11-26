@@ -175,6 +175,11 @@ More details can be found in the [API docs](https://api.cloud.ai4eosc.eu/docs).
   **Notes**: The catalog caches results for up to 6 hours to improve UX (see
   [doctring](./ai4papi/routers/v1/modules.py)).
 
+* `/oai`:
+  OAI-PMH development endpoint with configurable `Identify` and real `GetRecord` for catalog modules and
+  tools in `oai_dc` format. Lists remain static examples, with the
+  `default` set and pagination. See [OAI-PMH requests](./docs/oai-pmh.md).
+
 * `/v1/try_me/`:
    endpoint where anyone can deploy a short-lived container to try a module
 
