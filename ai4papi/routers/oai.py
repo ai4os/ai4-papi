@@ -1,4 +1,4 @@
-"""OAI-PMH development endpoint with real GetRecord and static listings."""
+"""OAI-PMH catalog endpoint with a temporary static ListRecords provider."""
 
 import logging
 import re
@@ -37,7 +37,11 @@ def handle_parameters(server, pairs):
         for name in ("from", "until"):
             if name in params and not DATE.fullmatch(params[name]):
                 raise error.BadArgumentError(f"Invalid {name} date")
-        if "resumptionToken" in params and len(params) == 2:
+        if (
+            "resumptionToken" in params
+            and len(params) == 2
+            and params["verb"] != "ListIdentifiers"
+        ):
             try:
                 decoded, cursor = decodeResumptionToken(params["resumptionToken"])
                 allowed = {"metadataPrefix", "set", "from_", "until"}
@@ -68,7 +72,7 @@ def handle_parameters(server, pairs):
     "/oai",
     methods=["GET", "POST"],
     tags=["OAI-PMH"],
-    summary="OAI-PMH pilot: real module/tool GetRecord and static listings",
+    summary="OAI-PMH catalog: real identifiers and records; static ListRecords",
     response_class=Response,
     responses={200: {"content": {"text/xml": {}}}},
 )

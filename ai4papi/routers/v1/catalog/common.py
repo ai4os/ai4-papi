@@ -146,9 +146,17 @@ class Catalog:
         tags_any: schemas.TagList = None,
         not_tags: schemas.TagList = None,
         not_tags_any: schemas.TagList = None,
+        *,
+        strict: bool = False,
     ):
         """
         Retrieve a list of all items' basic metadata.
+
+        With strict=True, propagate retrieval failures and reject invalid
+        metadata placeholders instead of returning an incomplete summary.
+        Strict and best-effort results use distinct existing cache entries;
+        failed calls are not cached. Protocol-specific date checks belong to
+        the consumer of the summary.
 
         Tag-related fields are kept to avoid breaking backward-compatibility but
         aren't actually serving any purpose.
@@ -159,7 +167,14 @@ class Catalog:
         for m in modules:
             try:
                 meta1 = self.get_metadata(m)
+                if strict and (
+                    not isinstance(meta1, dict)
+                    or "invalid metadata" in meta1.get("tags", [])
+                ):
+                    raise ValueError(f"Invalid catalog metadata for {m}")
             except Exception:
+                if strict:
+                    raise
                 # Avoid breaking the whole method if failing to retrieve a module
                 print(f"Error retrieving metadata: {m}")
                 continue

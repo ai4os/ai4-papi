@@ -2,8 +2,8 @@
 
 Every module belongs to `modules` and every tool to `tools`; the
 association is shared by ListSets discovery and GetRecord headers. The
-static demonstration listings still advertise `default` until
-ListIdentifiers and ListRecords are migrated to the real catalogs.
+static demonstration ListRecords still advertises `default` until
+it is migrated to the real catalogs.
 """
 
 # identifier type: (setSpec, setName)

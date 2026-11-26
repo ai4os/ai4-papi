@@ -21,6 +21,14 @@ class OAIHTTPTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
         )
+        for kind in ("modules", "tools"):
+            self.enterContext(patch(
+                f"ai4papi.routers.v1.catalog.{kind}."
+                f"{'Modules' if kind == 'modules' else 'Tools'}.get_summary",
+                return_value=[{
+                    "name": "example-item", "dates": {"updated": "2026-01-03"}
+                }],
+            ))
         # ASGITransport does not start application lifespan tasks.
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"

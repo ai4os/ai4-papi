@@ -9,6 +9,7 @@ from ai4papi.conf import MAIN_CONF
 from ai4papi.oai.catalog import require_existing_identifier
 from ai4papi.oai.formats import METADATA_FORMATS
 from ai4papi.oai.getrecord import get_record
+from ai4papi.oai.identifiers import list_identifiers
 from ai4papi.oai.sets import COMMON_SETS
 from ai4papi.oai.static import StaticRepository
 
@@ -85,5 +86,5 @@ class OAIRepository:
     def listRecords(self, metadataPrefix, set=None, from_=None, until=None):
         return self._pending_verbs().listRecords(metadataPrefix, set, from_, until)
 
-    def listIdentifiers(self, **kwargs):
-        return self._pending_verbs().listIdentifiers(**kwargs)
+    def listIdentifiers(self, metadataPrefix, set=None, from_=None, until=None):
+        return list_identifiers(metadataPrefix, set, from_, until)

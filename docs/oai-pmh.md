@@ -4,11 +4,11 @@ The public `/oai` endpoint provides real module and tool `GetRecord` responses.
 It uses `oaipmh`, supports GET and form-encoded POST, and requires no credentials.
 `GetRecord` returns catalog metadata through `ai4-metadata` for identifiers
 `oai:ai4eosc.eu:module:<name>` and `oai:ai4eosc.eu:tool:<name>`. `ListSets`
-advertises the real `modules` and `tools` sets. `ListIdentifiers` and `ListRecords`
-still serve static examples. This is a partial development integration:
+advertises the real `modules` and `tools` sets. `ListIdentifiers` returns real
+catalog headers; only `ListRecords` still serves static examples. This is a partial development integration:
 `Identify` describes the configured repository. `ListMetadataFormats` advertises the common dynamically generated
-formats and checks optional identifiers against the real catalogs. The remaining
-list verbs still use the demonstration repository.
+formats and checks optional identifiers against the real catalogs. Only
+`ListRecords` still uses the demonstration repository.
 
 ```bash
 uvicorn ai4papi.main:app --reload --port 8080 --lifespan off
@@ -18,7 +18,7 @@ curl 'http://127.0.0.1:8080/oai?verb=ListRecords&metadataPrefix=oai_dc&set=defau
 ```
 
 Identifiers use `oai:ai4eosc.eu:module:<name>` and `oai:ai4eosc.eu:tool:<name>`.
-Real GetRecord records belong to `modules` or `tools`; the static demonstration
+Real GetRecord and ListIdentifiers headers belong to `modules` or `tools`; the static demonstration
 records still belong to `default`, their dates are fixed example values, and
 deletion tracking is disabled. The page size is two. To continue, send only
 `verb` and `resumptionToken`, preserving the token with `curl --data-urlencode`.
@@ -112,9 +112,8 @@ inventing a date. This remains a provisional timestamp strategy.
 A missing module/tool or malformed identifier produces `idDoesNotExist`; unsupported formats produce
 `cannotDisseminateFormat`. Retrieval, conversion, or date parsing failures
 produce HTTP 503 with `Retry-After: 60`, never a static replacement of the real
-record. GetRecord no longer falls back to static examples. The static list verbs,
-their `default` membership, pagination, and fixed example dates are unchanged
-in this step.
+record. GetRecord no longer falls back to static examples. The static ListRecords verb, its `default` membership, pagination, and fixed
+example dates remain unchanged.
 
 The existing metadata cache key includes both the catalog repository and item
 name so a module and a tool with the same name cannot reuse each other's data.
@@ -163,11 +162,11 @@ python -m unittest discover -s tests/unit -p 'test_oai*.py' -v
 
 `OAIRepository` in `repository.py` owns the repository interface without static
 inheritance. Real retrieval remains in `getrecord.py`; `server.py` constructs
-the server and registers XML serialization. The remaining list verbs
-(`ListIdentifiers` and `ListRecords`) explicitly delegate to a lazily created
-`StaticRepository`. Their serializer, page size, and router token validation
-still depend on the demonstration code and will migrate when those verbs are
-implemented.
+the server and registers XML serialization. Only `ListRecords` delegates to a
+lazily created `StaticRepository`. Its serializer, shared page size, and router
+token validation still depend on the demonstration code. Real identifier
+continuations use `CatalogResumption`, which reconstructs and validates their
+selection once per request.
 
 Identify tests validate responses against the vendored official schema at
 `tests/fixtures/oai/OAI-PMH.xsd` (source:
@@ -191,7 +190,7 @@ conversion problems are detected by GetRecord, not discovery.
 
 Malformed and missing identifiers produce `idDoesNotExist`. Catalog exceptions
 produce HTTP 503 with `Retry-After: 60`, never a demonstration response.
-The pending static list verbs and their pagination are unchanged.
+The pending static ListRecords verb and its pagination are unchanged.
 
 ```bash
 curl 'http://127.0.0.1:8080/oai?verb=ListMetadataFormats'
@@ -219,11 +218,9 @@ because the list is short and fixed. The same association decides the `<setSpec>
 elements of real GetRecord headers, so a module announces `modules` and a tool
 announces `tools`, including when a module and a tool share the same name.
 
-Known pilot limitation: the static demonstration listings (`ListIdentifiers`,
-`ListRecords`) and their resumption tokens still use `default`, which is no
-longer advertised by `ListSets`. Their migration to `Modules.get_items()` and
-`Tools.get_items()` (both catalogs when no `set` is given, reusing PAPI caches
-and `get_metadata(name)`) happens when those verbs are implemented.
+Known pilot limitation: static demonstration `ListRecords` and its resumption
+tokens still use `default`, which is no longer advertised by `ListSets`.
+ListIdentifiers now uses strict real catalog summaries and the advertised sets.
 
 ```bash
 curl 'http://127.0.0.1:8080/oai?verb=ListSets'
@@ -233,3 +230,71 @@ python -m unittest discover -s tests/unit -p 'test_oai*.py' -v
 
 Extra arguments produce `badArgument`, repeated arguments produce
 `badArgument`, and any `resumptionToken` produces `badResumptionToken`.
+
+## Strict catalog summaries
+
+PAPI's `Modules.get_summary(strict=True)` and `Tools.get_summary(strict=True)`
+reuse existing summary retrieval and caching, but propagate item retrieval
+exceptions and reject PAPI's `invalid metadata` placeholders (or non-dictionary
+metadata). Failed strict calls are not cached; successful strict summaries use
+cache entries distinct from best-effort summaries.
+
+The default remains `strict=False`: retrieval exceptions are logged to stdout
+and the affected items are skipped, while invalid-metadata placeholders retain
+the existing REST behavior. The `/v1/catalog/modules/detail` and
+`/v1/catalog/tools/detail` endpoints also expose the optional `strict` query
+parameter with that default.
+
+Date parsing and OAI header validation remain the OAI consumer's responsibility.
+ListIdentifiers uses strict summaries and translates retrieval/invalid-header
+failures into retryable HTTP 503 responses.
+
+
+## ListIdentifiers
+
+`ListIdentifiers` queries `Modules.get_summary(strict=True)` for `set=modules`,
+`Tools.get_summary(strict=True)` for `set=tools`, or both without a set filter.
+It reuses PAPI's existing summary/metadata caches and never runs the converter.
+A cold summary can still retrieve each item's metadata through existing PAPI
+code; no extra metadata retrieval is performed after the summary is available.
+
+Each header is built by `ai4papi/oai/headers.py`, also used by GetRecord:
+`oai:ai4eosc.eu:<module|tool>:<name>`, the matching set, and `dates.updated`
+parsed as midnight UTC from a valid `YYYY-MM-DD` string. Development dates of
+`1970-01-01` are preserved. Headers are not marked deleted.
+
+The provider validates `metadataPrefix` against the common format registry,
+then sorts matching headers by their full identifier. Date bounds (`from` and
+`until`) are inclusive, accept dates or UTC seconds, and must have matching
+granularity when both are present. A daily `until` includes the entire day.
+Unknown formats produce `cannotDisseminateFormat`; inverted intervals produce
+`badArgument`; unknown sets (including `default`) and empty selections produce
+`noRecordsMatch`. Failed summaries or invalid names/dates produce HTTP 503 with
+`Retry-After: 60`, never silent omissions or demonstration replacements.
+
+Pages currently contain two headers. To continue, send only `verb` and the
+returned `resumptionToken`, preserving it with `--data-urlencode`. Continuations
+use oaipmh's token encoding/decoding, with validation of format, set, dates,
+argument names, duplicate arguments, and a positive aligned in-range cursor.
+Malformed, empty, or out-of-range tokens produce `badResumptionToken`; extra
+request arguments produce `badArgument`. Retrieval failures during continuation
+still produce 503. Each request reconstructs its selection only once.
+
+No persistent snapshots or additional caches are introduced. Replaying a token
+is deterministic while catalog summaries remain unchanged. Changes between
+requests may shift offsets and cause omissions or duplicates; an empty/shrunken
+selection beyond the cursor invalidates the token. Stable snapshots remain a
+production follow-up. `ListRecords` remains static in this migration step.
+
+```bash
+curl 'http://127.0.0.1:8080/oai?verb=ListIdentifiers&metadataPrefix=oai_dc'
+curl --get 'http://127.0.0.1:8080/oai' \
+  --data-urlencode 'verb=ListIdentifiers' \
+  --data-urlencode 'metadataPrefix=oai_dc' \
+  --data-urlencode 'set=modules' \
+  --data-urlencode 'from=2025-01-01' \
+  --data-urlencode 'until=2025-12-31'
+curl 'http://127.0.0.1:8080/oai' \
+  --data-urlencode 'verb=ListIdentifiers' \
+  --data-urlencode 'resumptionToken=<token returned by the previous page>'
+```

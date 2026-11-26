@@ -1,15 +1,12 @@
 """Retrieve and convert a real catalog record for OAI-PMH."""
 
-from datetime import datetime
-
 from fastapi import HTTPException
 from oaipmh import error
-from oaipmh.common import Header
 
 from ai4papi.oai.catalog import CatalogUnavailable, resolve_identifier
 from ai4papi.oai.conversion import convert_metadata
 from ai4papi.oai.formats import METADATA_FORMATS
-from ai4papi.oai.sets import set_specs_for
+from ai4papi.oai.headers import make_header
 
 
 class GetRecordUnavailable(CatalogUnavailable):
@@ -23,9 +20,7 @@ def get_record(metadataPrefix, identifier):
     try:
         metadata = catalog.get_metadata(name)
         _, xml = convert_metadata(metadata, identifier=identifier)
-        # PAPI already supplies repository dates via utils.get_github_info().
-        # oaipmh expects a naive UTC datetime; source dates have day precision.
-        stamp = datetime.strptime(metadata["dates"]["updated"], "%Y-%m-%d")
+        header = make_header(kind, name, metadata)
     except error.IdDoesNotExistError:
         raise
     except HTTPException as exc:
@@ -38,5 +33,5 @@ def get_record(metadataPrefix, identifier):
         raise GetRecordUnavailable(
             "Metadata conversion or date parsing failed"
         ) from exc
-    return Header(None, identifier, stamp, set_specs_for(kind), False), xml, None
+    return header, xml, None
 
