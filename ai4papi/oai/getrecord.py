@@ -19,8 +19,8 @@ def get_record(metadataPrefix, identifier):
     kind, catalog, name = resolve_identifier(identifier)
     try:
         metadata = catalog.get_metadata(name)
-        _, xml = convert_metadata(metadata, identifier=identifier)
         header = make_header(kind, name, metadata)
+        _, xml = convert_metadata(metadata, identifier=identifier)
     except error.IdDoesNotExistError:
         raise
     except HTTPException as exc:

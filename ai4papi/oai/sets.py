@@ -1,9 +1,7 @@
 """Common OAI sets and the identifier-type association they use.
 
 Every module belongs to `modules` and every tool to `tools`; the
-association is shared by ListSets discovery and GetRecord headers. The
-static demonstration ListRecords still advertises `default` until
-it is migrated to the real catalogs.
+association is shared by discovery, identifier lists, and record headers.
 """
 
 # identifier type: (setSpec, setName)

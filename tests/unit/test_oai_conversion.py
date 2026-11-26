@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+from oai_xml import validated_xml
+
 from examples import oai_convert_module as example
 
 
@@ -37,6 +39,7 @@ class ConversionTests(unittest.TestCase):
         expected["identifier"] = example.IDENTIFIER
         self.assertEqual(prepared, expected)
         self.assertEqual(self.metadata, original)
+        validated_xml(xml.encode("utf-8"))
         root = ET.fromstring(xml)
         ns = {"dc": "http://purl.org/dc/elements/1.1/"}
         self.assertEqual(root.tag, f"{{{example.OAI_DC}}}dc")

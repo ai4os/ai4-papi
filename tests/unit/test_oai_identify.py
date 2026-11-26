@@ -25,7 +25,6 @@ class IdentifyTests(unittest.IsolatedAsyncioTestCase):
         config["earliest_datestamp"] = "1980-02-03T04:05:06Z"
         with (
             patch.dict(MAIN_CONF, oai=config),
-            patch("ai4papi.oai.repository.StaticRepository", side_effect=AssertionError),
             patch(
                 "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
                 side_effect=AssertionError,
@@ -129,17 +128,3 @@ class IdentifyConfigTests(unittest.TestCase):
             with self.subTest(config=config), patch.dict(MAIN_CONF, oai=config):
                 with self.assertRaisesRegex(ValueError, "oai"):
                     OAIRepository("http://test/oai")
-
-    def test_pending_adapter_is_lazy_and_reused(self):
-        repository = OAIRepository("http://test/oai")
-        self.assertIsNone(repository._demonstration)
-        repository.identify()
-        self.assertIsNone(repository._demonstration)
-        # ListSets is real now; a still-delegated verb creates the adapter.
-        repository.listSets()
-        self.assertIsNone(repository._demonstration)
-        repository.listRecords("oai_dc")
-        adapter = repository._demonstration
-        self.assertIsNotNone(adapter)
-        repository.listMetadataFormats()
-        self.assertIs(repository._demonstration, adapter)

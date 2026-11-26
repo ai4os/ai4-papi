@@ -36,7 +36,6 @@ class MetadataFormatTests(unittest.IsolatedAsyncioTestCase):
             "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
             "ai4papi.routers.v1.catalog.tools.Tools.get_metadata",
             "ai4papi.oai.getrecord.convert_metadata",
-            "ai4papi.oai.repository.StaticRepository",
             "ai4papi.utils.session.get",
         ):
             self.enterContext(patch(target, side_effect=AssertionError(target)))

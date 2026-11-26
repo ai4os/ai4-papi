@@ -1,1 +1,1 @@
-"""OAI-PMH catalog provider and temporary demonstration adapters."""
+"""OAI-PMH repository discovery and real PAPI catalog harvesting."""

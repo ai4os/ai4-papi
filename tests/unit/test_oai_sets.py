@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
 from lxml import etree
+from oaipmh.server import encodeResumptionToken
 
 from ai4papi.main import app
 
@@ -26,7 +27,6 @@ class ListSetsTests(unittest.IsolatedAsyncioTestCase):
             "ai4papi.routers.v1.catalog.tools.Tools.get_items",
             "ai4papi.routers.v1.catalog.tools.Tools.get_metadata",
             "ai4papi.oai.getrecord.convert_metadata",
-            "ai4papi.oai.repository.StaticRepository",
             "ai4papi.utils.session.get",
         ):
             self.enterContext(patch(target, side_effect=AssertionError(target)))
@@ -63,9 +63,9 @@ class ListSetsTests(unittest.IsolatedAsyncioTestCase):
     async def test_both_sets_are_advertised_without_catalog_access(self):
         for method in ("get", "post"):
             self.assertEqual(self.sets(await self.request(method)), EXPECTED)
-        # Every catalog, converter, network, and static-provider target above
+        # Every catalog, converter, and network target above
         # raises AssertionError when called, so reaching this point proves
-        # the request stayed offline and never built the demonstration provider.
+        # the request stayed offline.
 
     async def test_illegal_and_repeated_arguments(self):
         for method in ("get", "post"):
@@ -76,6 +76,14 @@ class ListSetsTests(unittest.IsolatedAsyncioTestCase):
                 await self.request(method, resumptionToken="invalid"),
                 "badResumptionToken",
             )
+        self.assert_error(
+            await self.request(
+                "get", resumptionToken=encodeResumptionToken(
+                    {"metadataPrefix": "oai_dc"}, 2
+                )
+            ),
+            "badResumptionToken",
+        )
         response = await self.client.get("/oai?verb=ListSets&verb=ListSets")
         self.assert_error(response, "badArgument")
 

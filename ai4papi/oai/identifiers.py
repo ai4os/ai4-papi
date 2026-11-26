@@ -1,4 +1,4 @@
-"""Select real identifier headers using PAPI's strict summary cache."""
+"""Shared real header selection using PAPI's strict summary cache."""
 
 from oaipmh import error
 
@@ -8,7 +8,7 @@ from ai4papi.oai.headers import make_header
 from ai4papi.oai.sets import COMMON_SETS
 
 
-def list_identifiers(metadataPrefix, set=None, from_=None, until=None):
+def select_headers(metadataPrefix, set=None, from_=None, until=None):
     if metadataPrefix not in METADATA_FORMATS:
         raise error.CannotDisseminateFormatError(metadataPrefix)
     if from_ is not None and until is not None and from_ > until:
@@ -39,3 +39,7 @@ def list_identifiers(metadataPrefix, set=None, from_=None, until=None):
     if not headers:
         raise error.NoRecordsMatchError()
     return sorted(headers, key=lambda header: header.identifier())
+
+
+def list_identifiers(metadataPrefix, set=None, from_=None, until=None):
+    return select_headers(metadataPrefix, set, from_, until)

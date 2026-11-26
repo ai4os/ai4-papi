@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 from datetime import datetime
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote, urlencode
@@ -11,10 +10,11 @@ from httpx import ASGITransport, AsyncClient
 from lxml import etree
 from oaipmh.server import encodeResumptionToken
 
+from oai_xml import oai_schema, validated_xml
+
 from ai4papi.main import app
 
 NS = {"o": "http://www.openarchives.org/OAI/2.0/"}
-SCHEMA = Path(__file__).parents[1] / "fixtures/oai/OAI-PMH.xsd"
 
 
 def item(name, day):
@@ -41,14 +41,12 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
             "ai4papi.oai.getrecord.convert_metadata", side_effect=AssertionError
         ))
         for target in (
-            "ai4papi.oai.repository.StaticRepository",
-            "ai4papi.routers.oai.StaticRepository",
             "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
             "ai4papi.routers.v1.catalog.tools.Tools.get_metadata",
             "ai4papi.utils.session.get",
         ):
             self.enterContext(patch(target, side_effect=AssertionError(target)))
-        self.schema = etree.XMLSchema(etree.parse(str(SCHEMA)))
+        self.schema = oai_schema()
 
     async def request(self, method="get", **params):
         params = {"verb": "ListIdentifiers", **params}
@@ -201,6 +199,8 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
             {"name": "bad", "dates": {"updated": "2025-02-30"}},
             {"name": "bad", "dates": {"updated": "2025-7-8"}},
             {"name": "a/b", "dates": {"updated": "2025-07-08"}},
+            {"name": "two words", "dates": {"updated": "2025-07-08"}},
+            {"name": "a:b", "dates": {"updated": "2025-07-08"}},
             {"name": "", "dates": {"updated": "2025-07-08"}},
             {"dates": {"updated": "2025-07-08"}},
         ):
@@ -303,7 +303,7 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
                     "identifier": identifier,
                 })
             self.assertEqual(response.status_code, 200)
-            retrieved = etree.fromstring(response.content).find(
+            retrieved = validated_xml(response.content).find(
                 "o:GetRecord/o:record/o:header", NS
             )
             for field in ("identifier", "datestamp", "setSpec"):

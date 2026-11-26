@@ -177,8 +177,9 @@ More details can be found in the [API docs](https://api.cloud.ai4eosc.eu/docs).
 
 * `/oai`:
   OAI-PMH development endpoint with configurable `Identify` and real `GetRecord` for catalog modules and
-  tools in `oai_dc` format. Lists remain static examples, with the
-  `default` set and pagination. See [OAI-PMH requests](./docs/oai-pmh.md).
+  tools in `oai_dc` format. `ListIdentifiers` uses real catalog summaries and
+  the `modules` and `tools` sets. `ListRecords` retrieves and converts the
+  real records of each requested page. See [OAI-PMH requests](./docs/oai-pmh.md).
 
 * `/v1/try_me/`:
    endpoint where anyone can deploy a short-lived container to try a module

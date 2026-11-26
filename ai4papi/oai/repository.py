@@ -1,4 +1,4 @@
-"""OAI-PMH catalog provider with temporary delegation for unmigrated verbs."""
+"""OAI-PMH provider for PAPI catalog metadata and repository discovery."""
 
 from datetime import datetime
 import re
@@ -11,7 +11,7 @@ from ai4papi.oai.formats import METADATA_FORMATS
 from ai4papi.oai.getrecord import get_record
 from ai4papi.oai.identifiers import list_identifiers
 from ai4papi.oai.sets import COMMON_SETS
-from ai4papi.oai.static import StaticRepository
+from ai4papi.oai.records import list_records
 
 
 class OAIRepository:
@@ -47,7 +47,6 @@ class OAIRepository:
             ) from exc
         self.repository_name = name.strip()
         self.admin_emails = list(emails)
-        self._demonstration = None
 
     def identify(self):
         return Identify(
@@ -65,12 +64,6 @@ class OAIRepository:
     def getRecord(self, metadataPrefix, identifier):
         return get_record(metadataPrefix, identifier)
 
-    def _pending_verbs(self):
-        # Remove this adapter as the remaining verbs migrate to real catalogs.
-        if self._demonstration is None:
-            self._demonstration = StaticRepository(self.base_url)
-        return self._demonstration
-
     def listMetadataFormats(self, identifier=None):
         if identifier is not None:
             require_existing_identifier(identifier)
@@ -84,7 +77,7 @@ class OAIRepository:
         return [(spec, name, None) for spec, name in COMMON_SETS.values()]
 
     def listRecords(self, metadataPrefix, set=None, from_=None, until=None):
-        return self._pending_verbs().listRecords(metadataPrefix, set, from_, until)
+        return list_records(metadataPrefix, set, from_, until)
 
     def listIdentifiers(self, metadataPrefix, set=None, from_=None, until=None):
         return list_identifiers(metadataPrefix, set, from_, until)

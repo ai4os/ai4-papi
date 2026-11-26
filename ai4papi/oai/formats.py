@@ -2,19 +2,14 @@
 
 from lxml import etree
 
-from ai4papi.oai.static import write_dc as write_static_dc
-
 
 def write_dc(element, metadata):
-    if isinstance(metadata, str):
-        element.append(
-            etree.fromstring(
-                metadata.encode("utf-8"),
-                etree.XMLParser(resolve_entities=False, no_network=True),
-            )
+    element.append(
+        etree.fromstring(
+            metadata.encode("utf-8"),
+            etree.XMLParser(resolve_entities=False, no_network=True),
         )
-    else:
-        write_static_dc(element, metadata)
+    )
 
 
 # All existing catalog items offer every format registered here.

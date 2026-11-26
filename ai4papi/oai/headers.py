@@ -5,16 +5,12 @@ import re
 
 from oaipmh.common import Header
 
+from ai4papi.oai.catalog import validate_item_name
 from ai4papi.oai.sets import set_specs_for
 
 
 def make_header(kind, name, metadata):
-    if (
-        not isinstance(name, str)
-        or not name
-        or any(c.isspace() or c in ":/" for c in name)
-    ):
-        raise ValueError("Invalid catalog item name")
+    validate_item_name(name)
     stamp = metadata["dates"]["updated"]
     if not isinstance(stamp, str) or not re.fullmatch(
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}", stamp

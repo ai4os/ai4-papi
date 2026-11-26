@@ -1,9 +1,9 @@
-"""HTTP contract checks for the static OAI-PMH endpoint."""
+"""HTTP contract checks for the real OAI-PMH catalog endpoint."""
 
 import unittest
 from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient
-from lxml import etree
+from oai_xml import validated_xml
 from ai4papi.main import app
 
 NS = {"o": "http://www.openarchives.org/OAI/2.0/"}
@@ -11,23 +11,23 @@ NS = {"o": "http://www.openarchives.org/OAI/2.0/"}
 
 class OAIHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        # GetRecord is real; keep catalog retrieval offline for this transport test.
-        self.enterContext(
-            patch(
-                "ai4papi.routers.v1.catalog.tools.Tools.get_metadata",
-                return_value={
-                    "title": "Example tool",
-                    "dates": {"updated": "2026-01-03"},
-                },
-            )
-        )
-        for kind in ("modules", "tools"):
-            self.enterContext(patch(
+        for kind, rows in (
+            ("modules", [
+                {"name": "a-first", "dates": {"updated": "2026-01-01"}},
+                {"name": "b-second", "dates": {"updated": "2026-01-02"}},
+            ]),
+            ("tools", [
+                {"name": "example-tool", "dates": {"updated": "2026-01-03"}},
+            ]),
+        ):
+            path = (
                 f"ai4papi.routers.v1.catalog.{kind}."
-                f"{'Modules' if kind == 'modules' else 'Tools'}.get_summary",
-                return_value=[{
-                    "name": "example-item", "dates": {"updated": "2026-01-03"}
-                }],
+                f"{'Modules' if kind == 'modules' else 'Tools'}"
+            )
+            self.enterContext(patch(path + ".get_summary", return_value=rows))
+            metadata = {row["name"]: {**row, "title": row["name"]} for row in rows}
+            self.enterContext(patch(
+                path + ".get_metadata", side_effect=metadata.__getitem__
             ))
         # ASGITransport does not start application lifespan tasks.
         self.client = AsyncClient(
@@ -38,13 +38,13 @@ class OAIHTTPTests(unittest.IsolatedAsyncioTestCase):
     def xml(self, response):
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/xml", response.headers["content-type"])
-        return etree.fromstring(response.content)
+        return validated_xml(response.content)
 
     async def test_verbs_get_and_post(self):
         requests = {
             "Identify": {},
             "ListMetadataFormats": {},
-            "ListRecords": {"metadataPrefix": "oai_dc", "set": "default"},
+            "ListRecords": {"metadataPrefix": "oai_dc"},
             "ListIdentifiers": {"metadataPrefix": "oai_dc"},
             "GetRecord": {
                 "metadataPrefix": "oai_dc",
@@ -67,19 +67,18 @@ class OAIHTTPTests(unittest.IsolatedAsyncioTestCase):
                         "http://testserver/oai",
                     )
 
-    async def test_pagination_and_default_set(self):
+    async def test_pagination_and_real_sets(self):
         root = self.xml(
             await self.client.get(
                 "/oai",
                 params={
                     "verb": "ListRecords",
                     "metadataPrefix": "oai_dc",
-                    "set": "default",
                 },
             )
         )
         self.assertEqual(len(root.findall("o:ListRecords/o:record", NS)), 2)
-        self.assertEqual(root.findall(".//o:setSpec", NS)[0].text, "default")
+        self.assertEqual(root.findall(".//o:setSpec", NS)[0].text, "modules")
         token = root.findtext("o:ListRecords/o:resumptionToken", namespaces=NS)
         root = self.xml(
             await self.client.post(

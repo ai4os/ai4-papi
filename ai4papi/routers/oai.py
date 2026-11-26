@@ -1,4 +1,4 @@
-"""OAI-PMH catalog endpoint with a temporary static ListRecords provider."""
+"""Public OAI-PMH endpoint backed by PAPI catalogs."""
 
 import logging
 import re
@@ -9,8 +9,6 @@ from starlette.concurrency import run_in_threadpool
 
 from ai4papi.oai.catalog import CatalogUnavailable
 from ai4papi.oai.server import make_server
-from ai4papi.oai.static import PAGE_SIZE, StaticRepository
-from oaipmh.server import decodeResumptionToken
 
 router = APIRouter()
 VERBS = {
@@ -37,32 +35,6 @@ def handle_parameters(server, pairs):
         for name in ("from", "until"):
             if name in params and not DATE.fullmatch(params[name]):
                 raise error.BadArgumentError(f"Invalid {name} date")
-        if (
-            "resumptionToken" in params
-            and len(params) == 2
-            and params["verb"] != "ListIdentifiers"
-        ):
-            try:
-                decoded, cursor = decodeResumptionToken(params["resumptionToken"])
-                allowed = {"metadataPrefix", "set", "from_", "until"}
-                if (
-                    params["verb"] not in {"ListRecords", "ListIdentifiers"}
-                    or decoded.get("metadataPrefix") != "oai_dc"
-                    or decoded.get("set", "default") != "default"
-                    or not decoded.keys() <= allowed
-                    or cursor <= 0
-                    or cursor % PAGE_SIZE != 0
-                ):
-                    raise ValueError("Not a continuation of this static repository")
-                if cursor >= len(StaticRepository().listRecords(**decoded)):
-                    raise ValueError("Cursor is beyond the matching records")
-            except (
-                ValueError,
-                TypeError,
-                error.ErrorBase,
-                error.DatestampError,
-            ) as exc:
-                raise error.BadResumptionTokenError("Invalid resumption token") from exc
         return server.handleRequest(params)
     except error.ErrorBase as exc:
         return server.handleException({}, (type(exc), exc, exc.__traceback__))
@@ -72,7 +44,7 @@ def handle_parameters(server, pairs):
     "/oai",
     methods=["GET", "POST"],
     tags=["OAI-PMH"],
-    summary="OAI-PMH catalog: real identifiers and records; static ListRecords",
+    summary="OAI-PMH catalog metadata harvesting",
     response_class=Response,
     responses={200: {"content": {"text/xml": {}}}},
 )

@@ -1,4 +1,4 @@
-"""Validate real identifier continuations before slicing a single selection."""
+"""Validate catalog continuations and materialize only the requested page."""
 
 import re
 from urllib.parse import parse_qsl, unquote
@@ -10,9 +10,14 @@ from ai4papi.oai.formats import METADATA_FORMATS
 from ai4papi.oai.sets import COMMON_SETS
 
 
+PAGE_SIZE = 2
+
+
 class CatalogResumption(Resumption):
     def handleVerb(self, verb, kw):
-        if verb != "ListIdentifiers":
+        if verb == "ListSets" and "resumptionToken" in kw:
+            raise error.BadResumptionTokenError("ListSets has no continuation")
+        if verb not in {"ListIdentifiers", "ListRecords"}:
             return super().handleVerb(verb, kw)
         continuation = "resumptionToken" in kw
         cursor = 0
@@ -49,7 +54,11 @@ class CatalogResumption(Resumption):
             ) as exc:
                 raise error.BadResumptionTokenError("Invalid resumption token") from exc
         try:
-            result = self._server.listIdentifiers(**kw)
+            method = (
+                self._server.listIdentifiers if verb == "ListIdentifiers"
+                else self._server.listRecords
+            )
+            result = method(**kw)
         except error.NoRecordsMatchError as exc:
             if continuation:
                 raise error.BadResumptionTokenError(
