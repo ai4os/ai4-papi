@@ -7,6 +7,7 @@ import natsort
 from ai4papi import quotas, utils, nomad_utils
 import ai4papi.conf as papiconf
 from .common import Catalog, retrieve_docker_tags, fmt_map
+import ai4papi.routers.v1.stats.deployments as stats_router
 
 
 security = HTTPBearer()
@@ -46,6 +47,12 @@ class ToolsCatalog(Catalog):
                 vo=vo,
             )
 
+        # Add available datacenters
+        cluster_stats = stats_router.get_cluster_stats(vo)
+        conf["general"]["datacenter"]["options"] += list(
+            cluster_stats.datacenters.keys()
+        )
+
         # Fill with correct Docker image and tags
         if item_name in [
             "ai4os-federated-server",
@@ -55,8 +62,11 @@ class ToolsCatalog(Catalog):
             # Parse docker registry
             registry = metadata["links"]["docker_image"]
             repo, image = registry.split("/")[-2:]
-            if repo not in ["deephdc", "ai4oshub"]:
-                repo = "ai4oshub"
+            if repo not in papiconf.MAIN_CONF["docker"]["valid_origins"]:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"The docker image does not belong to a valid Docker origin: {registry}",
+                )
             conf["general"]["docker_image"]["value"] = f"{repo}/{image}"
 
             # Retrieve Docker tags

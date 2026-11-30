@@ -6,19 +6,20 @@ import re
 import secrets
 import subprocess
 import types
-from types import SimpleNamespace
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
 
 from ai4papi import auth, quotas, schemas, utils
+from ai4papi import energy as energy_accounting
 from ai4papi.wattnet import green_director
 import ai4papi.conf as papiconf
 import ai4papi.nomad_utils as nomad_utils
 from ai4papi.routers.v1.catalog.tools import Tools as Tools_catalog
 from ai4papi.routers.v1 import secrets as ai4secrets
 from ai4papi.routers.v1 import deployments as ai4_deployments
+from ai4papi.routers.v1.llm import keys as litellm
 from ai4papi.routers.v1.stats import deployments as ai4_stats
 
 
@@ -34,6 +35,7 @@ security = HTTPBearer()
 def get_deployments(
     vos: schemas.VoList = None,
     full_info: bool = False,
+    energy: bool = True,
     authorization=Depends(security),
 ):
     """
@@ -45,6 +47,9 @@ def get_deployments(
     * **full_info**: retrieve the full information of each deployment.
       Disabled by default, as it will increase latency too much if there are many
       deployments.
+    * **energy**: attach energy/footprint stats to each deployment (`energy`
+      key). Enabled by default. `full_info=false` -> accumulated `EnergyStats`;
+      `full_info=true` -> extended `EnergyTimeSeries`.
     """
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
@@ -63,20 +68,24 @@ def get_deployments(
 
     user_jobs = []
     for vo in user_vos:
+        namespace = papiconf.MAIN_CONF["nomad"]["namespaces"][vo]
+
         # Retrieve all jobs in namespace
         jobs = nomad_utils.get_deployments(
-            namespace=papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+            namespace=namespace,
             owner=auth_info["id"],
             prefix="tool",
         )
 
         # Retrieve info for jobs in namespace
+        vo_jobs = []
         for j in jobs:
             try:
                 job_info = get_deployment(
                     vo=vo,
                     deployment_uuid=j["ID"],
                     full_info=full_info,
+                    energy=False,
                     authorization=types.SimpleNamespace(
                         credentials=authorization.credentials  # token
                     ),
@@ -84,7 +93,16 @@ def get_deployments(
             except HTTPException:  # not a tool
                 continue
 
-            user_jobs.append(job_info)
+            vo_jobs.append(job_info)
+
+        # `full_info=False` (default): one cheap batch. `full_info=True`: the
+        # extended time series per deployment (heavier).
+        if energy:
+            energy_accounting.add_to_jobs(
+                vo_jobs, namespace, auth_info["id"], full_info
+            )
+
+        user_jobs.extend(vo_jobs)
 
     # Sort deployments by submission time in descending order
     sorted_jobs = sorted(user_jobs, key=lambda x: x["submit_time"], reverse=True)
@@ -97,6 +115,7 @@ def get_deployment(
     vo: str,
     deployment_uuid: str,
     full_info: bool = True,
+    energy: bool = True,
     authorization=Depends(security),
 ):
     """
@@ -108,6 +127,9 @@ def get_deployment(
     * **deployment_uuid**: uuid of deployment to gather info about
     * **full_info**: retrieve the full information of that deployment (may increase
       latency)
+    * **energy**: attach energy/footprint stats (`energy` key). Enabled by
+      default. `full_info=true` (default here) -> extended `EnergyTimeSeries`;
+      `full_info=false` -> accumulated `EnergyStats`.
 
     Returns a dict with info
     """
@@ -165,6 +187,9 @@ def get_deployment(
                 k for k in job["active_endpoints"] if k not in ignore
             ]
 
+    if energy:
+        energy_accounting.add_to_job(job, namespace, full_info)
+
     return job
 
 
@@ -201,6 +226,7 @@ def create_deployment(
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
     auth.check_authorization(auth_info, vo)
+    auth_arg = types.SimpleNamespace(credentials=authorization.credentials)
 
     # Check tool_ID
     if tool_name not in Tools_catalog.get_items().keys():
@@ -245,17 +271,9 @@ def create_deployment(
 
     # Check if requested hardware is within the user total quota (summing modules and
     # tools)
-    tools_deps = get_deployments(
-        vos=[vo],
-        authorization=types.SimpleNamespace(
-            credentials=authorization.credentials  # token
-        ),
-    )
+    tools_deps = get_deployments(vos=[vo], energy=False, authorization=auth_arg)
     modules_deps = ai4_deployments.modules.get_deployments(
-        vos=[vo],
-        authorization=types.SimpleNamespace(
-            credentials=authorization.credentials  # token
-        ),
+        vos=[vo], energy=False, authorization=auth_arg
     )
     quotas.check_userwise(
         conf=user_conf,
@@ -274,21 +292,64 @@ def create_deployment(
     base_domain = papiconf.MAIN_CONF["lb"]["domain"][vo]
 
     if tool_name == "ai4os-dev-env":
+        # Retrieve LiteLLM API keys
+        llm_key_name = "ai4os-dev_env"
+        llm_key_path = f"/services/litellm/{llm_key_name}"
+        litellm_keys = litellm.get_api_keys(authorization=auth_arg)
+        in_litellm = any([k["id"] == llm_key_name for k in litellm_keys])
+
         # Retrieve MLflow credentials
         user_secrets = ai4secrets.get_secrets(
-            vo=vo,
-            subpath="/services",
-            authorization=types.SimpleNamespace(
-                credentials=authorization.credentials,
-            ),
+            vo=vo, subpath="/services", authorization=auth_arg
         )
         mlflow_credentials = user_secrets.get("/services/mlflow/credentials", {})
+        saved_litellm_credentials = user_secrets.get(llm_key_path, {})
+
+        # Make sure Vault key is in sync with LiteLLM key
+        if in_litellm and saved_litellm_credentials:
+            # Exists both in LiteLLM and Vault
+            openai_api_key = saved_litellm_credentials["api_key"]
+        else:
+            # Exists in Vault but not in LiteLLM
+            if saved_litellm_credentials:
+                _ = ai4secrets.delete_secret(
+                    vo=vo, secret_path=llm_key_path, authorization=auth_arg
+                )
+            # Exists in LiteLLM but not in Vault
+            elif in_litellm:
+                _ = litellm.delete_api_key(
+                    key_name=llm_key_name, authorization=auth_arg
+                )
+            # Create new fresh API key and save in Vault
+            openai_api_key = litellm.create_api_key(
+                key_name=llm_key_name, authorization=auth_arg
+            )
+            litellm_keys = litellm.get_api_keys(authorization=auth_arg)
+            key_info = next(
+                (item for item in litellm_keys if item.get("id") == llm_key_name), None
+            )
+            _ = ai4secrets.create_secret(
+                vo=vo,
+                secret_path=llm_key_path,
+                secret_data={
+                    "api_key": openai_api_key,
+                    "created_at": key_info["created_at"],
+                },
+                authorization=auth_arg,
+            )
 
         # Check IDE password length
         if len(user_conf["general"]["jupyter_password"]) < 9:
             raise HTTPException(
                 status_code=400,
                 detail="Your IDE needs a password of at least 9 characters.",
+            )
+
+        # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
+        # of /webdav.
+        if user_conf["storage"]["rclone_vendor"] == "nextcloud":
+            user_conf["storage"]["rclone_url"] = (
+                f"{user_conf['storage']['rclone_url']}/remote.php/dav/files/{user_conf['storage']['rclone_user']}"
             )
 
         # Replace the Nomad job template
@@ -323,6 +384,7 @@ def create_deployment(
                 "MLFLOW_USERNAME": mlflow_credentials.get("username", ""),
                 "MLFLOW_PASSWORD": mlflow_credentials.get("password", ""),
                 "MLFLOW_URI": papiconf.MAIN_CONF["mlflow"][vo],
+                "AI4EOSC_LLM_KEY": openai_api_key,
                 "MAILING_TOKEN": os.getenv("MAILING_TOKEN", default=""),
                 "PROJECT_NAME": papiconf.MAIN_CONF["nomad"]["namespaces"][vo].upper(),
                 "TODAY": str(datetime.date.today()),
@@ -340,10 +402,9 @@ def create_deployment(
             # Delete GPU section in CPU deployments
             usertask["Env"]["NVIDIA_VISIBLE_DEVICES"] = "none"
             usertask["Resources"]["Devices"] = None
-        else:
+        elif not user_conf["hardware"]["gpu_type"]:
             # If gpu_type not provided, remove constraint to GPU model
-            if not user_conf["hardware"]["gpu_type"]:
-                usertask["Resources"]["Devices"][0]["Constraints"] = None
+            usertask["Resources"]["Devices"][0]["Constraints"] = None
 
         # If storage credentials not provided, remove all storage-related tasks
         rclone = {
@@ -375,16 +436,132 @@ def create_deployment(
 
         tasks[:] = [t for t in tasks if t["Name"] not in exclude_tasks]
 
+    # Deploy the server and all simulated clients on one site.
+    elif tool_name == "arena-simulation-fedllm":
+        storage = user_conf["storage"]
+        if not all(v for k, v in storage.items() if k.startswith("rclone")):
+            raise HTTPException(400, "You must fill all RCLONE-related variables.")
+        if len(storage["datasets"]) != 1:
+            raise HTTPException(
+                400, "Provide one dataset to download for the simulation."
+            )
+
+        if not user_conf["fed_llm_simulation"]["data_file_name"]:
+            raise HTTPException(400, "Provide the training CSV path in Nextcloud.")
+
+        # Check IDE password length
+        if len(user_conf["general"]["jupyter_password"]) < 9:
+            raise HTTPException(
+                status_code=400,
+                detail="Your IDE needs a password of at least 9 characters.",
+            )
+
+        hardware = user_conf["hardware"]
+        dataset = storage["datasets"][0]
+        nomad_conf_str = nomad_template.safe_substitute(
+            {
+                "JOB_UUID": job_uuid,
+                "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+                "PRIORITY": priority,
+                "OWNER": auth_info["id"],
+                "OWNER_NAME": auth_info["name"],
+                "OWNER_EMAIL": auth_info["email"],
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
+                "BASE_DOMAIN": base_domain,
+                "DOCKER_IMAGE": user_conf["general"]["docker_image"],
+                "CPU_NUM": hardware["cpu_num"],
+                "RAM": hardware["ram"],
+                "DISK": hardware["disk"],
+                "SHARED_MEMORY": int(hardware["ram"] * 10**6 * 0.5),
+                "GPU_NUM": hardware["gpu_num"],
+                "GPU_MODELNAME": user_conf["hardware"]["gpu_type"],
+                "JUPYTER_PASSWORD": user_conf["general"]["jupyter_password"],
+                "RCLONE_CONFIG_RSHARE_URL": user_conf["storage"]["rclone_url"],
+                "RCLONE_CONFIG_RSHARE_VENDOR": user_conf["storage"]["rclone_vendor"],
+                "RCLONE_CONFIG_RSHARE_USER": user_conf["storage"]["rclone_user"],
+                "RCLONE_CONFIG_RSHARE_PASS": user_conf["storage"]["rclone_password"],
+                "RCLONE_CONFIG": user_conf["storage"]["rclone_conf"],
+                "DATASET_DOI": dataset["doi"],
+                "DATASET_FORCE_PULL": str(dataset["force_pull"]).lower(),
+            }
+        )
+        nomad_conf = nomad_utils.load_job_conf(nomad_conf_str)
+        tasks = {t["Name"]: t for t in nomad_conf["TaskGroups"][0]["Tasks"]}
+        usertask = tasks["main"]
+
+        # Add specific FedLLM envars
+        usertask["Env"] |= {
+            key.upper(): str(value)
+            for key, value in user_conf["fed_llm_simulation"].items()
+        }
+
+        # Modify the GPU section
+        if hardware["gpu_num"] <= 0:
+            # Delete GPU section in CPU deployments
+            usertask["Env"]["NVIDIA_VISIBLE_DEVICES"] = "none"
+            usertask["Resources"]["Devices"] = None
+        elif not user_conf["hardware"]["gpu_type"]:
+            # If gpu_type not provided, remove constraint to GPU model
+            usertask["Resources"]["Devices"][0]["Constraints"] = None
+
+    elif tool_name == "arena-fl-server-llm":
+        # Check IDE password length
+        if len(user_conf["general"]["jupyter_password"]) < 9:
+            raise HTTPException(
+                status_code=400,
+                detail="Your IDE needs a password of at least 9 characters.",
+            )
+
+        # Replace the Nomad job template
+        nomad_conf_str = nomad_template.safe_substitute(
+            {
+                "JOB_UUID": job_uuid,
+                "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+                "PRIORITY": priority,
+                "OWNER": auth_info["id"],
+                "OWNER_NAME": auth_info["name"],
+                "OWNER_EMAIL": auth_info["email"],
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
+                "CODE_CARBON": user_conf["general"]["co2"],
+                "BASE_DOMAIN": base_domain,
+                "HOSTNAME": job_uuid,
+                "DOCKER_IMAGE": user_conf["general"]["docker_image"],
+                "CPU_NUM": user_conf["hardware"]["cpu_num"],
+                "RAM": user_conf["hardware"]["ram"],
+                "DISK": user_conf["hardware"]["disk"],
+                "SHARED_MEMORY": user_conf["hardware"]["ram"] * 10**6 * 0.5,
+                "JUPYTER_PASSWORD": user_conf["general"]["jupyter_password"],
+                "NUM_ROUNDS": user_conf["fed_llm_server"]["num_rounds"],
+                "MODEL_NAME": user_conf["fed_llm_server"]["model_name"],
+                "MODEL_QUANTIZATION": user_conf["fed_llm_server"]["model_quantization"],
+                "NUM_EPOCHS": user_conf["fed_llm_server"]["num_epochs"],
+                "FRACTION_TRAIN": user_conf["fed_llm_server"]["fraction_train"],
+                "FRACTION_EVALUATE": user_conf["fed_llm_server"]["fraction_evaluate"],
+            }
+        )
+
+        nomad_conf = nomad_utils.load_job_conf(nomad_conf_str)
+        usertask = nomad_conf["TaskGroups"][0]["Tasks"][0]
+
+        service = user_conf["general"]["service"]
+        if service == "fedserver":
+            usertask["Config"]["command"] = (
+                "/srv/arena-fl-server-llm/start_superlink.sh"
+            )
+        elif service in ["jupyter", "vscode"]:
+            usertask["Config"]["command"] = "deep-start"
+            usertask["Config"]["args"] = [f"--{service}"]
+
     # Deploy a Federated server
-    if tool_name == "ai4os-federated-server":
+    elif tool_name == "ai4os-federated-server":
         # Create a default secret for the Federated Server
         _ = ai4secrets.create_secret(
             vo=vo,
             secret_path=f"deployments/{job_uuid}/federated/default",
             secret_data={"token": secrets.token_hex()},
-            authorization=SimpleNamespace(
-                credentials=authorization.credentials,
-            ),
+            authorization=auth_arg,
         )
 
         # Create a Vault token so that the deployment can access the Federated secret
@@ -402,12 +579,8 @@ def create_deployment(
                 "OWNER": auth_info["id"],
                 "OWNER_NAME": auth_info["name"],
                 "OWNER_EMAIL": auth_info["email"],
-                "TITLE": user_conf["general"]["title"][
-                    :45
-                ],  # keep only 45 first characters
-                "DESCRIPTION": user_conf["general"]["desc"][
-                    :1000
-                ],  # limit to 1K characters
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "CODE_CARBON": user_conf["general"]["co2"],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
@@ -474,6 +647,13 @@ def create_deployment(
                 detail="You must fill all RCLONE-related variables.",
             )
 
+        # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
+        # of /webdav.
+        if user_conf["storage"]["rclone_vendor"] == "nextcloud":
+            user_conf["storage"]["rclone_url"] = (
+                f"{user_conf['storage']['rclone_url']}/remote.php/dav/files/{user_conf['storage']['rclone_user']}"
+            )
+
         # Replace the Nomad job template
         job_title = re.sub(
             r'[<>:"/\\|?* ]',
@@ -489,12 +669,8 @@ def create_deployment(
                 "OWNER": auth_info["id"],
                 "OWNER_NAME": auth_info["name"],
                 "OWNER_EMAIL": auth_info["email"],
-                "TITLE": user_conf["general"]["title"][
-                    :45
-                ],  # keep only 45 first characters
-                "DESCRIPTION": user_conf["general"]["desc"][
-                    :1000
-                ],  # limit to 1K characters
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
                 "CVAT_USERNAME": user_conf["general"]["cvat_username"],
@@ -595,9 +771,7 @@ def create_deployment(
                 vo=vo,
                 secret_path=f"deployments/{job_uuid}/llm/vllm",
                 secret_data={"token": api_token},
-                authorization=SimpleNamespace(
-                    credentials=authorization.credentials,
-                ),
+                authorization=auth_arg,
             )
             api_endpoint = (
                 f"https://vllm-{job_uuid}" + ".${meta.domain}" + f"-{base_domain}/v1"
@@ -690,12 +864,8 @@ def create_deployment(
                 "OWNER": auth_info["id"],
                 "OWNER_NAME": auth_info["name"],
                 "OWNER_EMAIL": auth_info["email"],
-                "TITLE": user_conf["general"]["title"][
-                    :45
-                ],  # keep only 45 first characters
-                "DESCRIPTION": user_conf["general"]["desc"][
-                    :1000
-                ],  # limit to 1K characters
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
                 "DOCKER_IMAGE": user_conf["general"]["docker_image"],
@@ -721,15 +891,27 @@ def create_deployment(
         if user_conf["hardware"]["gpu_num"] <= 0:
             # Delete GPU section in CPU deployments
             usertask["Resources"]["Devices"] = None
-        else:
+        elif not user_conf["hardware"]["gpu_type"]:
             # If gpu_type not provided, remove constraint to GPU model
-            if not user_conf["hardware"]["gpu_type"]:
-                usertask["Resources"]["Devices"][0]["Constraints"] = None
+            usertask["Resources"]["Devices"][0]["Constraints"] = None
+
+    # Sometimes the user wants the deployment to land in a particular datacenter to comply
+    # with ISO or privacy requirements (i.e. data must not leave the datacenter)
+    if user_conf["general"]["datacenter"]:
+        constraints = nomad_conf.get("Constraints") or []
+        constraints.append(
+            {
+                "LTarget": "${node.datacenter}",
+                "Operand": "=",
+                "RTarget": user_conf["general"]["datacenter"],
+            }
+        )
+        nomad_conf["Constraints"] = constraints
 
     # Add affinity for greener nodes
     nomad_conf = green_director.add_green_affinities(
         nomad_conf=nomad_conf,
-        stats=ai4_stats.get_cluster_stats(vo),
+        stats=ai4_stats.get_cluster_stats(vo, energy=False),
         workload_type="cpu"
         if user_conf.get("hardware", {}).get("gpu_num", 0) == 0
         else "gpu",
@@ -759,6 +941,7 @@ def delete_deployment(
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
     auth.check_authorization(auth_info, vo)
+    auth_arg = types.SimpleNamespace(credentials=authorization.credentials)
 
     # Delete deployment
     r = nomad_utils.delete_deployment(
@@ -769,19 +952,9 @@ def delete_deployment(
 
     # Remove Vault secrets belonging to that deployment
     user_secrets = ai4secrets.get_secrets(
-        vo=vo,
-        subpath=f"/deployments/{deployment_uuid}",
-        authorization=SimpleNamespace(
-            credentials=authorization.credentials,
-        ),
+        vo=vo, subpath=f"/deployments/{deployment_uuid}", authorization=auth_arg
     )
     for path in user_secrets.keys():
-        _ = ai4secrets.delete_secret(
-            vo=vo,
-            secret_path=path,
-            authorization=SimpleNamespace(
-                credentials=authorization.credentials,
-            ),
-        )
+        _ = ai4secrets.delete_secret(vo=vo, secret_path=path, authorization=auth_arg)
 
     return r

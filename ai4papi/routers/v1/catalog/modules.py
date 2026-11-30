@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from ai4papi import nomad_utils, quotas, utils
 import ai4papi.conf as papiconf
 from .common import Catalog, retrieve_docker_tags, fmt_map
+import ai4papi.routers.v1.stats.deployments as stats_router
 
 
 class ModulesCatalog(Catalog):
@@ -36,10 +37,15 @@ class ModulesCatalog(Catalog):
         metadata = self.get_metadata(item_name)
 
         # Parse docker registry
+        # TODO: this can be removed once PAPI starts overwriting the docker image
+        # provided by the user
         registry = metadata["links"]["docker_image"]
         repo, image = registry.split("/")[-2:]
-        if repo not in ["deephdc", "ai4oshub"]:
-            repo = "ai4oshub"
+        if repo not in papiconf.MAIN_CONF["docker"]["valid_origins"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"The docker image does not belong to a valid Docker origin: {registry}",
+            )
 
         # Fill with correct Docker image
         conf["general"]["docker_image"]["value"] = f"{repo}/{image}"
@@ -48,6 +54,12 @@ class ModulesCatalog(Catalog):
         tags = retrieve_docker_tags(image=image, repo=repo)
         conf["general"]["docker_tag"]["options"] = tags
         conf["general"]["docker_tag"]["value"] = tags[0]
+
+        # Add available datacenters
+        cluster_stats = stats_router.get_cluster_stats(vo)
+        conf["general"]["datacenter"]["options"] += list(
+            cluster_stats.datacenters.keys()
+        )
 
         # Modify the resources limits for a given user or VO
         conf["hardware"] = quotas.limit_resources(

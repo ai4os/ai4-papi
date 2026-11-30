@@ -20,7 +20,7 @@ The API is currently deployed here:
 * [production API](https://api.cloud.ai4eosc.eu/docs) (`master` branch)
 * [development API](https://api.dev.ai4eosc.eu/docs) (`dev` branch)
 
-Images of both API are accessible in the project's Harbor registry:
+Images of both API are accessible in the project's Harbor registry (and mirrored in [DockerHub](https://hub.docker.com/u/ai4os)):
 
 * `registry.cloud.ai4eosc.eu/ai4os/ai4-papi:prod`
 * `registry.cloud.ai4eosc.eu/ai4os/ai4-papi:dev`
@@ -198,6 +198,8 @@ More details can be found in the [API docs](https://api.cloud.ai4eosc.eu/docs).
   ```
   It will serve the contents of the `ai4-accounting/summaries` folder.
   </details>
+
+  Energy consumption and footprint (carbon and water) is attached additively to the existing responses: an `energy` key per deployment, per user in `stats/user` and per datacenter in `stats/cluster`. It needs the `MIMIR_USER` / `MIMIR_PASSWORD` variables and the `energy` section of `etc/main.yaml`. Dashboard integration reference: [docs/energy-api.md](./docs/energy-api.md); architecture and internals: [docs/energy-accounting.md](./docs/energy-accounting.md).
 
 
 <details>

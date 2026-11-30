@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
 
 from ai4papi import auth, module_patches, quotas, schemas, utils
+from ai4papi import energy as energy_accounting
 from ai4papi.wattnet import green_director
 import ai4papi.conf as papiconf
 import ai4papi.nomad_utils as nomad_utils
@@ -33,6 +34,7 @@ provenance_token = papiconf.load_env("PROVENANCE_TOKEN")
 def get_deployments(
     vos: schemas.VoList = None,
     full_info: bool = False,
+    energy: bool = True,
     authorization=Depends(security),
 ):
     """
@@ -44,6 +46,9 @@ def get_deployments(
     * **full_info**: retrieve the full information of each deployment.
       Disabled by default, as it will increase latency too much if there are many
       deployments.
+    * **energy**: attach energy/footprint stats to each deployment (`energy`
+      key). Enabled by default. With `full_info=false` it is the accumulated
+      `EnergyStats`; with `full_info=true` it is the extended `EnergyTimeSeries`.
     """
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
@@ -62,20 +67,24 @@ def get_deployments(
 
     user_jobs = []
     for vo in user_vos:
+        namespace = papiconf.MAIN_CONF["nomad"]["namespaces"][vo]
+
         # Retrieve all jobs in namespace
         jobs = nomad_utils.get_deployments(
-            namespace=papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+            namespace=namespace,
             owner=auth_info["id"],
             prefix="module",
         )
 
         # Retrieve info for jobs in namespace
+        vo_jobs = []
         for j in jobs:
             try:
                 job_info = get_deployment(
                     vo=vo,
                     deployment_uuid=j["ID"],
                     full_info=full_info,
+                    energy=False,
                     authorization=types.SimpleNamespace(
                         credentials=authorization.credentials  # token
                     ),
@@ -83,7 +92,17 @@ def get_deployments(
             except HTTPException:  # not a module
                 continue
 
-            user_jobs.append(job_info)
+            vo_jobs.append(job_info)
+
+        # Attach energy/footprint stats. `full_info=False` (the default) uses one
+        # batch of cheap file reads + a single cached Mimir top-up; `full_info=True`
+        # attaches the extended time series per deployment (heavier).
+        if energy:
+            energy_accounting.add_to_jobs(
+                vo_jobs, namespace, auth_info["id"], full_info
+            )
+
+        user_jobs.extend(vo_jobs)
 
     # Sort deployments by submission time in descending order
     sorted_jobs = sorted(user_jobs, key=lambda x: x["submit_time"], reverse=True)
@@ -96,6 +115,7 @@ def get_deployment(
     vo: str,
     deployment_uuid: str,
     full_info: bool = True,
+    energy: bool = True,
     authorization=Depends(security),
 ):
     """
@@ -107,6 +127,9 @@ def get_deployment(
     * **deployment_uuid**: uuid of deployment to gather info about
     * **full_info**: retrieve the full information of that deployment (may increase
       latency)
+    * **energy**: attach energy/footprint stats (`energy` key). Enabled by
+      default. With `full_info=true` (the default here) it is the extended
+      `EnergyTimeSeries`; with `full_info=false` the accumulated `EnergyStats`.
 
     Returns a dict with info
     """
@@ -134,6 +157,9 @@ def get_deployment(
             status_code=400,
             detail="This deployment is not a module.",
         )
+
+    if energy:
+        energy_accounting.add_to_job(job, namespace, full_info)
 
     return job
 
@@ -195,12 +221,14 @@ async def create_deployment(
     # tools)
     modules_deps = get_deployments(
         vos=[vo],
+        energy=False,
         authorization=types.SimpleNamespace(
             credentials=authorization.credentials  # token
         ),
     )
     tools_deps = ai4_deployments.tools.get_deployments(
         vos=[vo],
+        energy=False,
         authorization=types.SimpleNamespace(
             credentials=authorization.credentials  # token
         ),
@@ -233,7 +261,7 @@ async def create_deployment(
 
     # Check IDE password length
     if (
-        user_conf["general"]["service"] in ["jupyter", "vscode"]
+        user_conf["general"]["service"] in ["jupyter", "vscode", "opencode"]
         and len(user_conf["general"]["jupyter_password"]) < 9
     ):
         raise HTTPException(
@@ -241,11 +269,19 @@ async def create_deployment(
             detail="Your IDE needs a password of at least 9 characters.",
         )
 
+    # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
+    # of /webdav.
+    if user_conf["storage"]["rclone_vendor"] == "nextcloud":
+        user_conf["storage"]["rclone_url"] = (
+            f"{user_conf['storage']['rclone_url']}/remote.php/dav/files/{user_conf['storage']['rclone_user']}"
+        )
+
     # Replace the Nomad job template
     nomad_conf_str = nomad_template.safe_substitute(
         {
             "JOB_UUID": job_uuid,
             "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+            "DATACENTER": user_conf["general"]["datacenter"],
             "PRIORITY": priority,
             "OWNER": auth_info["id"],
             "OWNER_NAME": auth_info["name"],
@@ -289,7 +325,7 @@ async def create_deployment(
     # Add affinity for greener nodes
     nomad_conf = green_director.add_green_affinities(
         nomad_conf=nomad_conf,
-        stats=ai4_stats.get_cluster_stats(vo),
+        stats=ai4_stats.get_cluster_stats(vo, energy=False),
         workload_type="cpu" if user_conf["hardware"]["gpu_num"] == 0 else "gpu",
     )
 
@@ -301,24 +337,30 @@ async def create_deployment(
         user_conf["general"]["docker_image"], usertask
     )
 
+    # If the user didn't provide a datacenter in the conf, remove that constraint from
+    # the job
+    if not user_conf["general"]["datacenter"]:
+        nomad_conf["Constraints"] = [
+            c for c in nomad_conf["Constraints"] if c["LTarget"] != "${node.datacenter}"
+        ]
+
     # Modify the GPU section
     if user_conf["hardware"]["gpu_num"] <= 0:
         # Delete GPU section in CPU deployments
         usertask["Env"]["NVIDIA_VISIBLE_DEVICES"] = "none"
         usertask["Resources"]["Devices"] = None
-    else:
+    elif not user_conf["hardware"]["gpu_type"]:
         # If gpu_type not provided, remove constraint to GPU model
-        if not user_conf["hardware"]["gpu_type"]:
-            usertask["Resources"]["Devices"][0]["Constraints"] = None
+        usertask["Resources"]["Devices"][0]["Constraints"] = None
 
-    # If the image belong to Harbor, then it's a user snapshot
+    # Check if it's a user snapshot
     docker_image = user_conf["general"]["docker_image"]
-    if docker_image.split("/")[0] == "registry.cloud.ai4eosc.eu":
+    if docker_image.startswith("registry.cloud.ai4eosc.eu/user-snapshots"):
         # Check the user is the owner of the image
         if docker_image.split("/")[-1] != auth_info["id"].replace("@", "_at_"):
             raise HTTPException(
                 status_code=401,
-                detail="You are not the owner of the Harbor image.",
+                detail="You are not the owner of this snapshot.",
             )
 
         # Check the snapshot indeed exists
