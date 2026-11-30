@@ -50,6 +50,25 @@ def update_values_conf(submitted, reference):
     return reference
 
 
+def validate_dataset(doi: str, force_pull: bool):
+    """
+    Validate the DOI/URL and force pull parameters of a dataset to download
+    """
+    # Validate DOI and URL
+    # ref: https://stackoverflow.com/a/48524047/18471590
+    doi_pattern = r"^10.\d{4,9}/[-._;()/:A-Z0-9]+$"
+    url_pattern = r"https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)"
+    if not (
+        re.match(doi_pattern, doi, re.IGNORECASE)
+        or re.match(url_pattern, doi, re.IGNORECASE)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid DOI or URL.")
+
+    # Check force pull parameter
+    if not isinstance(force_pull, bool):
+        raise HTTPException(status_code=400, detail="Force pull should be bool.")
+
+
 def validate_conf(conf):
     """
     Validate user configuration
@@ -70,21 +89,7 @@ def validate_conf(conf):
     datasets = conf.get("storage", {}).get("datasets")
     if datasets:
         for d in datasets:
-            # Validate DOI and URL
-            # ref: https://stackoverflow.com/a/48524047/18471590
-            doi_pattern = r"^10.\d{4,9}/[-._;()/:A-Z0-9]+$"
-            url_pattern = r"https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)"
-            if not (
-                re.match(doi_pattern, d["doi"], re.IGNORECASE)
-                or re.match(url_pattern, d["doi"], re.IGNORECASE)
-            ):
-                raise HTTPException(status_code=400, detail="Invalid DOI or URL.")
-
-            # Check force pull parameter
-            if not isinstance(d["force_pull"], bool):
-                raise HTTPException(
-                    status_code=400, detail="Force pull should be bool."
-                )
+            validate_dataset(d["doi"], d["force_pull"])
 
     return conf
 

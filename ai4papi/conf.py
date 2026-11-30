@@ -98,6 +98,17 @@ MODULES: AssetConfig = {
     },
 }
 
+# Datasets (download to user storage)
+nmd = load_nomad_job(paths["conf"] / "datasets" / "nomad.hcl")
+yml = load_yaml_conf(paths["conf"] / "datasets" / "user.yaml")
+DATASETS: AssetConfig = {
+    "nomad": nmd,
+    "user": {
+        "full": yml[0],
+        "values": yml[1],
+    },
+}
+
 # Tools
 tool_dir = paths["conf"] / "tools"
 tool_list = [f for f in tool_dir.iterdir() if f.is_dir()]
