@@ -53,6 +53,45 @@ class MCPRegistryClient:
         self.timeout = 90
         self.session = session or requests.Session()
 
+    def list_servers(
+        self,
+        *,
+        limit: int = 30,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Return one latest-version record per server and its pagination metadata."""
+        params: dict[str, str | int] = {"limit": limit, "version": "latest"}
+        if cursor is not None:
+            params["cursor"] = cursor
+
+        try:
+            response = self.session.get(
+                f"{self.base_url}/v0.1/servers",
+                params=params,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            result = response.json()
+        except requests.Timeout as exc:
+            raise MCPRegistryTimeoutError(
+                f"The MCP registry did not respond within {self.timeout} seconds."
+            ) from exc
+        except requests.RequestException as exc:
+            raise MCPRegistryUnavailableError(
+                f"Unable to connect to the MCP registry: {exc}"
+            ) from exc
+        except ValueError as exc:
+            raise MCPRegistryError(f"Unable to query the MCP registry: {exc}") from exc
+
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("servers"), list)
+            or not isinstance(result.get("metadata"), dict)
+        ):
+            raise MCPRegistryError("The MCP registry returned an invalid server list.")
+
+        return result
+
     def get_server(self, name: str) -> MCPServerInfo:
         """Return the latest active version whose registry name matches exactly."""
         try:

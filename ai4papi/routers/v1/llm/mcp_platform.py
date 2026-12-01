@@ -29,7 +29,7 @@ from ai4papi.mcp.registry import (
 )
 
 router = APIRouter(
-    prefix="/mcp",
+    prefix="/mcp/platform",
     tags=["AI4OS LLM (MCP)"],
     responses={404: {"description": "Not found"}},
 )
