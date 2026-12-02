@@ -3,6 +3,9 @@ Download datasets to the user storage, decoupled from any module/tool deployment
 """
 
 from copy import deepcopy
+import json
+import os
+import shlex
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +14,7 @@ from fastapi.security import HTTPBearer
 from ai4papi import auth, nomad_utils, schemas, utils
 import ai4papi.conf as papiconf
 from ai4papi.routers.v1.stats import deployments as ai4_stats
+from ai4papi.routers.v1.storage import run_rclone
 
 
 router = APIRouter(
@@ -19,6 +23,9 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 security = HTTPBearer()
+
+# Folder (inside the user storage) where datasets are downloaded
+DATASETS_FOLDER = "ai4os-storage/datasets"
 
 
 @router.get("/config")
@@ -39,7 +46,7 @@ def get_config(vo: str):
     return conf
 
 
-@router.post("")
+@router.post("/nomad")
 def create_dataset_download(
     vo: str,
     conf: dict | None = None,
@@ -149,7 +156,7 @@ def create_dataset_download(
     return nomad_utils.create_deployment(nomad_conf)
 
 
-@router.get("")
+@router.get("/nomad")
 def get_dataset_downloads(
     vos: schemas.VoList = None,
     authorization=Depends(security),
@@ -208,7 +215,7 @@ def get_dataset_downloads(
     return sorted(user_jobs, key=lambda x: x["submit_time"], reverse=True)
 
 
-@router.delete("/{deployment_uuid}")
+@router.delete("/nomad/{deployment_uuid}")
 def delete_dataset_download(
     vo: str,
     deployment_uuid: str,
@@ -246,3 +253,93 @@ def delete_dataset_download(
         namespace=namespace,
         owner=auth_info["id"],
     )
+
+
+@router.get("/downloaded/{storage_name}")
+def list_downloaded_datasets(
+    vo: str,
+    storage_name: str,
+    authorization=Depends(security),
+):
+    """
+    Returns the datasets downloaded in the specified storage: the folders inside
+    `ai4os-storage/datasets`, or their first-level subfolders when they have any
+    (in which case the parent folder is not listed).
+    It is using RCLONE under-the-hood.
+
+    Parameters:
+    * **vo**: Virtual Organization where the storage is configured
+    * **storage_name**: storage to parse
+    """
+    # Retrieve authenticated user info
+    auth_info = auth.get_user_info(token=authorization.credentials)
+    auth.check_authorization(auth_info, vo)
+
+    try:
+        result = run_rclone(
+            command=(
+                "rclone lsjson -R --dirs-only --max-depth 2 "
+                f"rshare:/{shlex.quote(DATASETS_FOLDER)}"
+            ),
+            storage_name=storage_name,
+            vo=vo,
+            token=authorization.credentials,
+        )
+    except HTTPException as e:
+        # No datasets folder means no datasets have been downloaded yet
+        if e.status_code == 404:
+            return []
+        raise
+
+    try:
+        folders = json.loads(result.stdout)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error retrieving information from storage. \n\n {result.stderr}",
+        )
+
+    # Folders with subfolders are only containers, so we return just the subfolders
+    parents = {f["Path"].rsplit("/", 1)[0] for f in folders if "/" in f["Path"]}
+    return [f for f in folders if f["Path"] not in parents]
+
+
+@router.delete("/downloaded/{storage_name}")
+def delete_downloaded_dataset(
+    vo: str,
+    storage_name: str,
+    dataset: str,
+    authorization=Depends(security),
+):
+    """
+    Deletes a downloaded dataset from the specified storage.
+    It is using RCLONE under-the-hood.
+
+    Parameters:
+    * **vo**: Virtual Organization where the storage is configured
+    * **storage_name**: storage where the dataset is located
+    * **dataset**: path of the dataset folder, relative to `ai4os-storage/datasets`
+      (as returned by `GET /datasets/downloaded/{storage_name}`)
+
+    Returns a dict with status
+    """
+    # Retrieve authenticated user info
+    auth_info = auth.get_user_info(token=authorization.credentials)
+    auth.check_authorization(auth_info, vo)
+
+    # Sanitize user path: it must stay strictly inside the datasets folder
+    dataset = os.path.normpath(dataset.strip()).strip()
+    if dataset in (".", "") or dataset.startswith(("/", "..")):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid dataset path.",
+        )
+
+    run_rclone(
+        command=f"rclone purge rshare:/{shlex.quote(f'{DATASETS_FOLDER}/{dataset}')}",
+        storage_name=storage_name,
+        vo=vo,
+        token=authorization.credentials,
+    )
+
+    return {"status": "success"}

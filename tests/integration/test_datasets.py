@@ -81,4 +81,13 @@ time.sleep(1)  # Nomad takes some time to stop the job
 rdls = datasets.get_dataset_downloads(vos=[vo], authorization=auth)
 assert not any(d["job_ID"] == rcreate["job_ID"] for d in rdls)
 
+# List datasets already downloaded in the storage
+rdown = datasets.list_downloaded_datasets(
+    vo=vo,
+    storage_name="share.cloud.ai4eosc.eu",
+    authorization=auth,
+)
+assert isinstance(rdown, list)
+assert all("Path" in d and d["IsDir"] for d in rdown)
+
 print("🟢 Datasets tests passed!")
