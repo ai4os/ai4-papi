@@ -20,12 +20,7 @@ output:
 script: |-
   echo "[*] Using DEEPaaS version $(deepaas-run --version)"
   echo "[*] Using Python version $(python3 --version)"
-  FILE_NAME=`basename "$INPUT_FILE_PATH" | cut -f 1 -d '.' `
-  OUTPUT_FILE="$TMP_OUTPUT_DIR/$FILE_NAME"
-  python >service.log 2>&1 << EOF
-
-    #!/bin/sh
-    # The supervisor provides one input file and collects files from TMP_OUTPUT_DIR.
+  
     python3 - <<'PY'
     import base64
     import binascii
