@@ -56,6 +56,14 @@ job "module-${JOB_UUID}" {
     weight    = -100  # anti-affinity for ai4eosc clients
   }
 
+  # Sometimes the user wants the deployment to land in a particular datacenter to comply
+  # with ISO or privacy requirements (i.e. data must not leave the datacenter)
+  constraint {
+    attribute = "${node.datacenter}"
+    operator  = "="
+    value     = "${DATACENTER}"
+  }
+
   # CPU-only jobs should deploy *preferably* on CPU clients (affinity) to avoid
   # overloading GPU clients with CPU-only jobs.
   # We also add an anti affinity to GPU nodes to make this preference even stronger
@@ -180,7 +188,7 @@ job "module-${JOB_UUID}" {
 
       config {
         force_pull = true
-        image      = "registry.cloud.ai4eosc.eu/ai4os/docker-storage:latest"
+        image      = "ai4os/docker-storage:latest"
         privileged = true
         volumes    = [
           "/nomad-storage/${JOB_UUID}:/storage:shared",
@@ -216,7 +224,7 @@ job "module-${JOB_UUID}" {
 
       config {
         force_pull = true
-        image      = "registry.cloud.ai4eosc.eu/ai4os/docker-zenodo:latest"
+        image      = "ai4os/docker-zenodo:latest"
         volumes    = [
           "/nomad-storage/${JOB_UUID}:/storage:shared",
         ]
@@ -244,7 +252,7 @@ job "module-${JOB_UUID}" {
 
       config {
         force_pull = true
-        image = "registry.cloud.ai4eosc.eu/ai4os/docker-mail:client"
+        image = "ai4os/docker-mail:client"
       }
 
       env {
@@ -338,7 +346,7 @@ job "module-${JOB_UUID}" {
 
       config {
         force_pull = true
-        image      = "registry.cloud.ai4eosc.eu/ai4os/deepaas_ui:latest"
+        image      = "ai4os/deepaas_ui:latest"
         ports      = ["ui"]
         shm_size   = 250000000   # 250MB
         memory_hard_limit = 500  # MB
