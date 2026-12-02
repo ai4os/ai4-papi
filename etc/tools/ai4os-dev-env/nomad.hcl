@@ -198,36 +198,6 @@ job "tool-devenv-${JOB_UUID}" {
       }
     }
 
-    task "dataset_download" {
-      // Download a dataset to the Nextcloud-mounted storage
-
-      lifecycle {
-        hook    = "prestart"
-        sidecar = false
-      }
-
-      driver = "docker"
-
-      config {
-        force_pull = true
-        image      = "ai4os/docker-zenodo:latest"
-        volumes    = [
-          "/nomad-storage/${JOB_UUID}:/storage:shared",
-        ]
-      }
-
-      env {
-        DOI = "${DATASET_DOI}"
-        FORCE_PULL = "${DATASET_FORCE_PULL}"
-      }
-
-      resources {
-        cpu    = 50
-        memory = 2000
-      }
-
-    }
-
     task "email-notification" {
       lifecycle {
         hook    = "prestart"

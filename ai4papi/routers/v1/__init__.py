@@ -3,6 +3,7 @@ import fastapi
 from . import (
     batch,
     catalog,
+    datasets,
     deployments,
     inference,
     llm,
@@ -18,6 +19,7 @@ from . import (
 router = fastapi.APIRouter()
 router.include_router(catalog.router)
 router.include_router(deployments.router)
+router.include_router(datasets.router)
 router.include_router(batch.router)
 router.include_router(try_me.router)
 router.include_router(inference.router)
