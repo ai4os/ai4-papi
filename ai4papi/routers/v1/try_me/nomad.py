@@ -180,7 +180,8 @@ def create_deployment(
         warning = "<ul>" + warning + "</ul>"
 
     # Replace the Nomad job template
-    nomad_conf_str = nomad_template.safe_substitute(
+    nomad_conf_str = nomad_utils.render_job(
+        nomad_template,
         {
             "JOB_UUID": job_uuid,
             "NAMESPACE": NAMESPACE,
@@ -195,7 +196,7 @@ def create_deployment(
             "RAM": final["memory_MB"],
             "SHARED_MEMORY": final["memory_MB"] * 10**6 * 0.5,
             "INFERENCE_WARNING": warning,
-        }
+        },
     )
 
     # Convert template to Nomad conf

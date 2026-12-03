@@ -6,6 +6,7 @@ from copy import deepcopy
 from datetime import datetime
 from functools import wraps
 import json
+import re
 import uuid
 import yaml
 
@@ -273,24 +274,47 @@ def get_service(
     return service
 
 
+SERVICE_NAME_PATTERN = re.compile(r"ai4papi-[a-z0-9-]{1,31}")
+
+
+def check_service_conf(conf, vo):
+    """
+    Validate a user configuration for an OSCAR service: Docker image origin and
+    hardware limits (the OSCAR-specific limits defined in `etc/oscar/user.yaml`).
+    """
+    utils.validate_conf(conf)
+
+    limits = papiconf.OSCAR["user"]["full"]["hardware"]
+    for k, v in limits.items():
+        low, high = v["range"]
+        if not low <= conf["hardware"][k] <= high:
+            raise HTTPException(
+                status_code=400,
+                detail=f"The parameter {k} should be between {low} and {high}.",
+            )
+
+
 def make_service_definition(conf, vo):
     """
     Generate an OSCAR service definition. It is used both to create and to update a
     service.
-    """
 
-    # Create service definition
-    service_template = deepcopy(papiconf.OSCAR["service"])  # init from template
-    service_str = service_template.safe_substitute(
+    The definition is built as a dict (the template file is loaded as YAML data), so
+    user-provided values can never alter its structure.
+    """
+    service = yaml.safe_load(papiconf.OSCAR["service"].template)
+
+    name = conf["name"]
+    service.update(
         {
-            "CLUSTER_ID": papiconf.MAIN_CONF["oscar"]["clusters"][vo]["cluster_id"],
-            "NAME": conf["name"],
-            "IMAGE": conf["general"]["docker_image"],
-            "CPU": conf["hardware"]["cpu_num"],
-            "MEMORY": conf["hardware"]["ram"],
-            "ALLOWED_USERS": conf["allowed_users"],
-            "VO": vo,
-            "ENV_VARS": {
+            "cluster_id": papiconf.MAIN_CONF["oscar"]["clusters"][vo]["cluster_id"],
+            "name": name,
+            "image": conf["general"]["docker_image"],
+            "cpu": str(conf["hardware"]["cpu_num"]),
+            "memory": f"{conf['hardware']['ram']}Mi",
+            "vo": vo,
+            "allowed_users": list(conf["allowed_users"]),
+            "environment": {
                 "Variables": {
                     "PAPI_TITLE": conf["general"]["title"],
                     "PAPI_DESCRIPTION": conf["general"]["desc"],
@@ -299,7 +323,8 @@ def make_service_definition(conf, vo):
             },
         }
     )
-    service = yaml.safe_load(service_str)
+    service["input"][0]["path"] = f"{name}/inputs"
+    service["output"][0]["path"] = f"{name}/outputs"
 
     return service
 
@@ -326,6 +351,7 @@ def create_service(
             submitted=conf,
             reference=user_conf,
         )
+    check_service_conf(user_conf, vo)
 
     # Assign random UUID to service to avoid clashes
     # We clip it because OSCAR only seems to support names smaller than 39 characters
@@ -368,6 +394,11 @@ def update_service(
             submitted=conf,
             reference=user_conf,
         )
+    check_service_conf(user_conf, vo)
+
+    # Only services created by PAPI can be updated
+    if not SERVICE_NAME_PATTERN.fullmatch(service_name):
+        raise HTTPException(status_code=400, detail="Invalid service name.")
 
     # Update conf values
     user_conf["name"] = service_name

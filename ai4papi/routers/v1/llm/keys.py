@@ -22,6 +22,9 @@ router = APIRouter(
 
 security = HTTPBearer()
 
+# Minimum platform access level needed to manage LiteLLM keys
+MIN_ACCESS_LEVEL = "ap-a"
+
 # LiteLLM API configuration
 LITELLM_URL = "https://vllm.cloud.ai4eosc.eu"
 LITELLM_API_KEY = papiconf.load_env("LITELLM_API_KEY")
@@ -58,6 +61,7 @@ def get_api_keys(authorization=Depends(security)):
     """
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
+    auth.check_authorization(auth_info, access_level=MIN_ACCESS_LEVEL)
     user_id = auth_info["id"]
     user_email = auth_info.get("email")
     current_levels = list(auth_info["groups"].keys())
@@ -140,6 +144,7 @@ def create_api_key(
     """
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
+    auth.check_authorization(auth_info, access_level=MIN_ACCESS_LEVEL)
     user_id = auth_info["id"]
 
     # Get user current top access level
@@ -165,6 +170,7 @@ def delete_api_key(key_name: str, authorization=Depends(security)):
     """
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
+    auth.check_authorization(auth_info, access_level=MIN_ACCESS_LEVEL)
     user_id = auth_info["id"]
 
     data = {"key_aliases": [f"{user_id}_{key_name}"]}

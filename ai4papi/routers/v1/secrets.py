@@ -4,7 +4,7 @@ Manage user secrets with Vault
 
 import hvac
 import hvac.exceptions
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
 
 from ai4papi import auth
@@ -21,6 +21,30 @@ VAULT_ADDR = "https://secrets.services.ai4os.eu:8200/"
 VAULT_AUTH_PATH = "jwt-keycloak"
 VAULT_ROLE = ""
 VAULT_MOUNT_POINT = "/secrets/"
+
+
+def validate_path(path: str, name: str = "path"):
+    """
+    Reject Vault paths that could escape the user's own `users/<id>/<vo>/` prefix
+    (`.` or `..` segments, also percent-encoded) or that contain control characters.
+
+    Isolation between users is also enforced by the Vault policies, this is an
+    additional safety check. The path is not modified.
+    """
+    if (
+        not isinstance(path, str)
+        or "%" in path
+        or any(ord(c) < 32 or ord(c) == 127 for c in path)
+    ):
+        raise HTTPException(status_code=400, detail=f"Invalid {name}.")
+    if any(seg in (".", "..") for seg in path.replace("\\", "/").split("/")):
+        raise HTTPException(status_code=400, detail=f"Invalid {name}.")
+
+
+def validate_vo(vo: str):
+    """The VO is used as a path segment."""
+    if not vo or "/" in vo or vo in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid VO.")
 
 
 def vault_client(jwt):
@@ -112,6 +136,8 @@ def get_secrets(
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
     auth.check_authorization(auth_info, vo)
+    validate_vo(vo)
+    validate_path(subpath, "subpath")
 
     # Init the Vault client
     client = vault_client(jwt=authorization.credentials)
@@ -176,6 +202,8 @@ def create_secret(
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
     auth.check_authorization(auth_info, vo)
+    validate_vo(vo)
+    validate_path(secret_path, "secret_path")
 
     # Init the Vault client
     client = vault_client(jwt=authorization.credentials)
@@ -209,6 +237,8 @@ def delete_secret(
     # Retrieve authenticated user info
     auth_info = auth.get_user_info(token=authorization.credentials)
     auth.check_authorization(auth_info, vo)
+    validate_vo(vo)
+    validate_path(secret_path, "secret_path")
 
     # Init the Vault client
     client = vault_client(jwt=authorization.credentials)

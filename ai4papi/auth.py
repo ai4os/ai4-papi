@@ -109,7 +109,9 @@ def check_authorization(
 
     # Check if the user highest level is at least equal to the requested level
     highest = get_highest_level(user_levels)
-    if AI4OS_LEVELS.index(highest) < AI4OS_LEVELS.index(access_level):
+    if highest is None or AI4OS_LEVELS.index(highest) < AI4OS_LEVELS.index(
+        access_level
+    ):
         msg = (
             "Your user has not the required access level to use this resource:\n"
             f"* Current level: {highest}\n"

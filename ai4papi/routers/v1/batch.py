@@ -2,7 +2,7 @@ from copy import deepcopy
 import datetime
 import json
 import os
-import subprocess
+import secrets
 import types
 from typing import Annotated
 import uuid
@@ -24,6 +24,23 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 security = HTTPBearer()
+
+
+def user_script_template(content: str) -> dict:
+    """
+    Nomad template that writes the user batch script to `local/batch.sh`.
+
+    Nomad renders templates with consul-template, which would evaluate any `{{ }}`
+    in the user script on the client node. We use random, per-job delimiters that
+    cannot appear in the script, so that its content is written verbatim.
+    """
+    delim = secrets.token_hex(16)
+    return {
+        "DestPath": "local/batch.sh",
+        "EmbeddedTmpl": content,
+        "LeftDelim": f"[[{delim}",
+        "RightDelim": f"{delim}]]",
+    }
 
 
 @router.get("")
@@ -258,7 +275,8 @@ async def create_deployment(
         )
 
     # Replace the Nomad job template
-    nomad_conf_str = nomad_template.safe_substitute(
+    nomad_conf_str = nomad_utils.render_job(
+        nomad_template,
         {
             "JOB_UUID": job_uuid,
             "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -288,7 +306,7 @@ async def create_deployment(
             "MAILING_TOKEN": os.getenv("MAILING_TOKEN", default=""),
             "PROJECT_NAME": papiconf.MAIN_CONF["nomad"]["namespaces"][vo].upper(),
             "TODAY": str(datetime.date.today()),
-        }
+        },
     )
 
     # Convert template to Nomad conf
@@ -350,13 +368,9 @@ async def create_deployment(
         )
 
     # Obscure rclone password on behalf of user
-    obscured = subprocess.run(
-        [f"rclone obscure {user_conf['storage']['rclone_password']}"],
-        shell=True,
-        capture_output=True,
-        text=True,
+    usertask["Env"]["RCLONE_CONFIG_RSHARE_PASS"] = utils.rclone_obscure(
+        user_conf["storage"]["rclone_password"]
     )
-    usertask["Env"]["RCLONE_CONFIG_RSHARE_PASS"] = obscured.stdout.strip()
 
     # If datasets provided, replicate 'dataset_download' task as many times as needed
     if user_conf["storage"]["datasets"]:
@@ -394,7 +408,7 @@ async def create_deployment(
     ]
     content = user_cmd.file.readlines()
     content = " ".join([line.decode("utf-8") for line in content])  # bytes to utf-8
-    usertask["Templates"] = [{"DestPath": "local/batch.sh", "EmbeddedTmpl": content}]
+    usertask["Templates"] = [user_script_template(content)]
 
     # Batch jobs should no longer have "type=compute" constraint (ie. module's old constraint)
     nomad_conf["Constraints"][:] = [

@@ -39,6 +39,20 @@ INDIVIDUAL_LIMIT_GB = 10
 TOTAL_LIMIT_GB = 15
 
 
+def dockerfile_label_escape(value) -> str:
+    """
+    Escape a value to be used inside a double-quoted Dockerfile LABEL value
+    (`docker commit --change 'LABEL KEY="<value>"'`).
+
+    Control characters (including newlines) are dropped, and backslashes, double
+    quotes and `$` (Dockerfile variable expansion) are escaped.
+    """
+    value = "".join(c for c in str(value or "") if ord(c) >= 32 and ord(c) != 127)
+    for char in ("\\", '"', "$"):
+        value = value.replace(char, "\\" + char)
+    return value
+
+
 def get_harbor_client() -> HarborAsyncClient | None:
     if papiconf.HARBOR_USER and papiconf.HARBOR_PASS:
         return HarborAsyncClient(
@@ -158,14 +172,10 @@ async def create_snapshot(
             "JOB_UUID": uuid.uuid1(),
             "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
             "OWNER": auth_info["id"],
-            "OWNER_NAME": auth_info["name"],
-            "OWNER_EMAIL": auth_info["email"],
             "TARGET_NODE_ID": allocation_info["NodeID"],
-            "TARGET_JOB_ID": deployment_uuid,
+            "TARGET_JOB_ID": job_info["job_ID"],
             "FORMATTED_OWNER": auth_info["id"].replace("@", "_at_"),
             "TIMESTAMP": now.strftime("%s"),
-            "TITLE": job_info["title"],
-            "DESCRIPTION": job_info["description"],
             "SUBMIT_TIME": now.strftime("%Y-%m-%d %X"),
             "HARBOR_ROBOT_USER": papiconf.HARBOR_USER,
             "HARBOR_ROBOT_PASSWORD": papiconf.HARBOR_PASS,
@@ -176,6 +186,27 @@ async def create_snapshot(
 
     # Convert template to Nomad conf
     nomad_conf = nomad_utils.load_job_conf(nomad_conf_str)
+
+    # User-controlled values (deployment title/description, and the name/email coming
+    # from the identity provider) are never templated into the job: they are set
+    # here, after parsing, as job metadata and as environment variables of the upload
+    # task, which only expands them inside double quotes.
+    nomad_conf["Meta"]["owner_name"] = auth_info["name"]
+    nomad_conf["Meta"]["owner_email"] = auth_info["email"]
+    labels = {
+        "OWNER": auth_info["id"],
+        "OWNER_NAME": auth_info["name"],
+        "OWNER_EMAIL": auth_info["email"],
+        "TITLE": job_info["title"],
+        "DESCRIPTION": job_info["description"],
+        "DATE": now.strftime("%Y-%m-%d %X"),
+        "VO": vo,
+    }
+    tasks = nomad_conf["TaskGroups"][0]["Tasks"]
+    upload_task = [t for t in tasks if t["Name"] == "upload-image-registry"][0]
+    upload_task["Env"] = (upload_task.get("Env") or {}) | {
+        f"PAPI_LABEL_{k}": dockerfile_label_escape(v) for k, v in labels.items()
+    }
 
     # Submit job
     _ = nomad_utils.create_deployment(nomad_conf)

@@ -3,6 +3,7 @@ Misc utilities regarding AI4OS compatible storages.
 """
 
 import json
+import logging
 import os
 import subprocess
 import types
@@ -10,7 +11,7 @@ import types
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
 
-from ai4papi import auth
+from ai4papi import auth, utils
 from ai4papi.routers.v1 import secrets as ai4secrets
 
 
@@ -22,10 +23,29 @@ router = APIRouter(
 security = HTTPBearer()
 
 
-def run_rclone(command, storage_name, vo, token):
+def sanitize_subpath(subpath: str) -> str:
+    """
+    Validate and normalize a user-provided storage subpath.
+
+    The result is always relative to the storage root ("." means the root itself)
+    and never contains ".." segments or control characters.
+    """
+    if any(ord(c) < 32 or ord(c) == 127 for c in subpath):
+        raise HTTPException(status_code=400, detail="Invalid characters in subpath.")
+    parts = [p for p in subpath.strip().split("/") if p not in ("", ".")]
+    if ".." in parts:
+        raise HTTPException(status_code=400, detail="Invalid subpath.")
+    return "/".join(parts) or "."
+
+
+def run_rclone(args, storage_name, vo, token):
     """
     Run an RCLONE command, setting the appropriate configuration based on the user
     secrets stored in Vault.
+
+    `args` is the list of arguments passed to rclone (without the `rclone` binary
+    itself). The command is never run through a shell and the credentials are passed
+    to rclone through environment variables.
     """
     # Retrieve the rclone credentials
     user_secrets = ai4secrets.get_secrets(
@@ -35,51 +55,61 @@ def run_rclone(command, storage_name, vo, token):
             credentials=token,
         ),
     )
-    storage = user_secrets[f"/services/storage/{storage_name}"]
+    storage = user_secrets.get(f"/services/storage/{storage_name}")
     if not storage:
         raise HTTPException(
             status_code=401,
             detail="Invalid storage name.",
         )
 
-    # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
-    # of /webdav.
-    if storage["vendor"] == "nextcloud":
-        storage["server"] = (
-            f"{storage['server']}/remote.php/dav/files/{storage['loginName']}"
+    # Validate the stored storage configuration
+    fields = ["vendor", "server", "loginName", "appPassword"]
+    if not all(isinstance(storage.get(k), str) and storage.get(k) for k in fields):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid storage configuration.",
+        )
+    if not storage["server"].startswith("https://"):
+        raise HTTPException(
+            status_code=400,
+            detail="The storage server must be an https:// URL.",
         )
 
-    # Use rclone to delete the subpath
+    # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
+    # of /webdav.
+    server = storage["server"]
+    if storage["vendor"] == "nextcloud":
+        server = f"{server}/remote.php/dav/files/{storage['loginName']}"
+
+    env = {
+        **os.environ,
+        "RCLONE_CONFIG_RSHARE_TYPE": "webdav",
+        "RCLONE_CONFIG_RSHARE_VENDOR": storage["vendor"],
+        "RCLONE_CONFIG_RSHARE_URL": server,
+        "RCLONE_CONFIG_RSHARE_USER": storage["loginName"],
+        "RCLONE_CONFIG_RSHARE_PASS": utils.rclone_obscure(storage["appPassword"]),
+    }
+
     result = subprocess.run(
-        [
-            (
-                f"export RCLONE_CONFIG_RSHARE_VENDOR={storage['vendor']} && "
-                f"export RCLONE_CONFIG_RSHARE_URL={storage['server']} && "
-                "export RCLONE_CONFIG_RSHARE_TYPE=webdav && "
-                f"export RCLONE_CONFIG_RSHARE_USER={storage['loginName']} && "
-                f"export RCLONE_CONFIG_RSHARE_PASS={storage['appPassword']} && "
-                "export RCLONE_CONFIG_RSHARE_PASS=$(rclone obscure $RCLONE_CONFIG_RSHARE_PASS) && "
-                f"{command} ;"
-                "status=$? ;"  # we want to return the status code of the RCLONE command
-                "for var in $(env | grep '^RCLONE_CONFIG_RSHARE_' | awk -F= '{print $1}'); do unset $var; done;"
-                "exit $status"
-            )
-        ],
-        shell=True,
+        ["rclone", *args],
+        env=env,
         capture_output=True,
         text=True,
+        stdin=subprocess.DEVNULL,
     )
 
     # Check for possible errors
+    # (rclone's stderr is logged but not returned, as it can contain internal details)
     if result.returncode == 3:
         raise HTTPException(
             status_code=404,
-            detail=f"Directory not found. \n\n {result.stderr}",
+            detail="Directory not found.",
         )
     elif result.returncode != 0:
+        logging.error("rclone failed (exit %s): %s", result.returncode, result.stderr)
         raise HTTPException(
             status_code=500,
-            detail=f"Error running the RCLONE command. \n\n {result.stderr}",
+            detail="Error running the RCLONE command.",
         )
 
     return result
@@ -108,13 +138,11 @@ def storage_ls(
     auth.check_authorization(auth_info, vo)
 
     if storage_name:
-        # Sanitize user path (avoid security risk)
-        subpath = subpath.strip().split(" ")[0]
-        subpath = os.path.normpath(subpath).strip()
+        subpath = sanitize_subpath(subpath)
 
         # Run RCLONE command
         result = run_rclone(
-            command=f"rclone lsjson rshare:/{subpath}",
+            args=["lsjson", "--", f"rshare:/{subpath}"],
             storage_name=storage_name,
             vo=vo,
             token=authorization.credentials,
@@ -127,7 +155,7 @@ def storage_ls(
         except Exception:
             raise HTTPException(
                 status_code=500,
-                detail=f"Error retrieving information from storage. \n\n {result.stderr}",
+                detail="Error retrieving information from storage.",
             )
 
 
@@ -153,21 +181,19 @@ def storage_rm(
     auth_info = auth.get_user_info(token=authorization.credentials)
     auth.check_authorization(auth_info, vo)
 
-    # Do not allow to delete root folder to prevent accidents
-    if not subpath.strip("/"):
-        raise HTTPException(
-            status_code=400,
-            detail="You cannot delete the root folder for security reasons.",
-        )
-
     if storage_name:
-        # Sanitize user path (avoid security risk)
-        subpath = subpath.strip().split(" ")[0]
-        subpath = os.path.normpath(subpath).strip()
+        subpath = sanitize_subpath(subpath)
+
+        # Do not allow to delete root folder to prevent accidents
+        if subpath == ".":
+            raise HTTPException(
+                status_code=400,
+                detail="You cannot delete the root folder for security reasons.",
+            )
 
         # Run RCLONE command
         _ = run_rclone(
-            command=f"rclone purge rshare:/{subpath}",
+            args=["purge", "--", f"rshare:/{subpath}"],
             storage_name=storage_name,
             vo=vo,
             token=authorization.credentials,
