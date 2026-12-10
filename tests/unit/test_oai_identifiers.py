@@ -29,17 +29,21 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.aclose)
         self.module_data = [item("z-last", 10), item("shared", 8), item("a-first", 8)]
         self.tool_data = [item("shared", 8), item("tool", 9)]
-        self.modules = self.enterContext(patch(
-            "ai4papi.routers.v1.catalog.modules.Modules.get_summary",
-            return_value=self.module_data,
-        ))
-        self.tools = self.enterContext(patch(
-            "ai4papi.routers.v1.catalog.tools.Tools.get_summary",
-            return_value=self.tool_data,
-        ))
-        self.converter = self.enterContext(patch(
-            "ai4papi.oai.getrecord.convert_metadata", side_effect=AssertionError
-        ))
+        self.modules = self.enterContext(
+            patch(
+                "ai4papi.routers.v1.catalog.modules.Modules.get_summary",
+                return_value=self.module_data,
+            )
+        )
+        self.tools = self.enterContext(
+            patch(
+                "ai4papi.routers.v1.catalog.tools.Tools.get_summary",
+                return_value=self.tool_data,
+            )
+        )
+        self.converter = self.enterContext(
+            patch("ai4papi.oai.getrecord.convert_metadata", side_effect=AssertionError)
+        )
         for target in (
             "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
             "ai4papi.routers.v1.catalog.tools.Tools.get_metadata",
@@ -90,9 +94,10 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
                 self.modules.reset_mock()
                 self.tools.reset_mock()
                 headers = await self.collect(method, metadataPrefix="oai_dc", set=spec)
-                self.assertEqual(self.ids(headers), sorted(
-                    f"oai:ai4eosc.eu:{kind}:{row['name']}" for row in data
-                ))
+                self.assertEqual(
+                    self.ids(headers),
+                    sorted(f"oai:ai4eosc.eu:{kind}:{row['name']}" for row in data),
+                )
                 for header in headers:
                     self.assertEqual(header.findtext("o:setSpec", namespaces=NS), spec)
                     self.assertIsNone(header.get("status"))
@@ -130,8 +135,9 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
     async def test_date_bounds_and_filters_survive_pagination(self):
         for method in ("get", "post"):
             headers = await self.collect(
-                method, metadataPrefix="oai_dc",
-                **{"from": "2025-07-08", "until": "2025-07-08"}
+                method,
+                metadataPrefix="oai_dc",
+                **{"from": "2025-07-08", "until": "2025-07-08"},
             )
             self.assertEqual(len(headers), 3)
             for header in headers:
@@ -140,15 +146,18 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
                     "2025-07-08T00:00:00Z",
                 )
             headers = await self.collect(
-                method, metadataPrefix="oai_dc", set="modules",
+                method,
+                metadataPrefix="oai_dc",
+                set="modules",
                 **{"from": "2025-07-08T00:00:00Z", "until": "2025-07-10T00:00:00Z"},
             )
             self.assertEqual(len(headers), 3)
-            self.assertTrue(all(
-                ":module:" in identifier for identifier in self.ids(headers)
-            ))
+            self.assertTrue(
+                all(":module:" in identifier for identifier in self.ids(headers))
+            )
             headers = await self.collect(
-                method, metadataPrefix="oai_dc",
+                method,
+                metadataPrefix="oai_dc",
                 **{"from": "2025-07-08T00:00:01Z", "until": "2025-07-09T00:00:00Z"},
             )
             self.assertEqual(self.ids(headers), ["oai:ai4eosc.eu:tool:tool"])
@@ -170,12 +179,23 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
                 ({"metadataPrefix": "oai_dc", "set": "default"}, "noRecordsMatch"),
                 ({"metadataPrefix": "oai_dc", "set": "unknown"}, "noRecordsMatch"),
                 ({"metadataPrefix": "oai_dc", "identifier": "x"}, "badArgument"),
-                ({"metadataPrefix": "oai_dc",
-                  "from": "2025-07-10", "until": "2025-07-08"}, "badArgument"),
+                (
+                    {
+                        "metadataPrefix": "oai_dc",
+                        "from": "2025-07-10",
+                        "until": "2025-07-08",
+                    },
+                    "badArgument",
+                ),
                 ({"metadataPrefix": "oai_dc", "from": "2025-02-30"}, "badArgument"),
-                ({"metadataPrefix": "oai_dc",
-                  "from": "2025-07-08", "until": "2025-07-09T00:00:00Z"},
-                 "badArgument"),
+                (
+                    {
+                        "metadataPrefix": "oai_dc",
+                        "from": "2025-07-08",
+                        "until": "2025-07-09T00:00:00Z",
+                    },
+                    "badArgument",
+                ),
                 ({"metadataPrefix": "oai_dc", "from": "2030-01-01"}, "noRecordsMatch"),
             ):
                 with self.subTest(params=params, method=method):
@@ -217,7 +237,8 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
             for failure in (RuntimeError("offline"), ValueError("Invalid metadata")):
                 catalog.side_effect = failure
                 for params in (
-                    {"metadataPrefix": "oai_dc"}, {"resumptionToken": token}
+                    {"metadataPrefix": "oai_dc"},
+                    {"resumptionToken": token},
                 ):
                     if catalog is self.tools and "resumptionToken" in params:
                         continue
@@ -231,19 +252,28 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
         tokens = ["", "invalid"]
         base = {"metadataPrefix": "oai_dc"}
         for kw, cursor in (
-            (base, 0), (base, -2), (base, 1), (base, 100),
-            ({}, 2), ({"metadataPrefix": "other"}, 2),
+            (base, 0),
+            (base, -2),
+            (base, 1),
+            (base, 100),
+            ({}, 2),
+            ({"metadataPrefix": "other"}, 2),
             ({**base, "set": "default"}, 2),
             ({**base, "extra": "x"}, 2),
-            ({**base, "from_": datetime(2025, 7, 10),
-              "until": datetime(2025, 7, 8)}, 2),
+            (
+                {**base, "from_": datetime(2025, 7, 10), "until": datetime(2025, 7, 8)},
+                2,
+            ),
         ):
             tokens.append(encodeResumptionToken(kw, cursor))
-        tokens.extend(quote(token) for token in (
-            "metadataPrefix=oai_dc&cursor=2&cursor=4",
-            "metadataPrefix=oai_dc&cursor=2&from_=2025-02-30T00:00:00Z",
-            "metadataPrefix=oai_dc&cursor=2&from_=2025-07-08",
-        ))
+        tokens.extend(
+            quote(token)
+            for token in (
+                "metadataPrefix=oai_dc&cursor=2&cursor=4",
+                "metadataPrefix=oai_dc&cursor=2&from_=2025-02-30T00:00:00Z",
+                "metadataPrefix=oai_dc&cursor=2&from_=2025-07-08",
+            )
+        )
         for method in ("get", "post"):
             for token in tokens:
                 with self.subTest(token=token, method=method):
@@ -268,15 +298,22 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
         self.error(await self.request(resumptionToken=token), "badResumptionToken")
 
     async def test_repeated_request_arguments(self):
-        query = urlencode([
-            ("verb", "ListIdentifiers"),
-            ("metadataPrefix", "oai_dc"), ("metadataPrefix", "oai_dc"),
-        ])
+        query = urlencode(
+            [
+                ("verb", "ListIdentifiers"),
+                ("metadataPrefix", "oai_dc"),
+                ("metadataPrefix", "oai_dc"),
+            ]
+        )
         self.error(await self.client.get("/oai?" + query), "badArgument")
-        self.error(await self.client.post(
-            "/oai", content=query,
-            headers={"content-type": "application/x-www-form-urlencoded"}
-        ), "badArgument")
+        self.error(
+            await self.client.post(
+                "/oai",
+                content=query,
+                headers={"content-type": "application/x-www-form-urlencoded"},
+            ),
+            "badArgument",
+        )
 
     async def test_getrecord_and_listing_headers_are_identical(self):
         for kind, spec, target, metadata in (
@@ -287,21 +324,29 @@ class IdentifierTests(unittest.IsolatedAsyncioTestCase):
             headers = await self.collect(metadataPrefix="oai_dc", set=spec)
             identifier = f"oai:ai4eosc.eu:{kind}:{metadata['name']}"
             listed = next(
-                h for h in headers
+                h
+                for h in headers
                 if h.findtext("o:identifier", namespaces=NS) == identifier
             )
             self.converter.side_effect = None
-            self.converter.return_value = ({}, (
-                '<oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/"/>'
-            ))
+            self.converter.return_value = (
+                {},
+                (
+                    '<oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/"/>'
+                ),
+            )
             with patch(
                 f"ai4papi.routers.v1.catalog.{target}.get_metadata",
                 return_value=metadata,
             ):
-                response = await self.client.get("/oai", params={
-                    "verb": "GetRecord", "metadataPrefix": "oai_dc",
-                    "identifier": identifier,
-                })
+                response = await self.client.get(
+                    "/oai",
+                    params={
+                        "verb": "GetRecord",
+                        "metadataPrefix": "oai_dc",
+                        "identifier": identifier,
+                    },
+                )
             self.assertEqual(response.status_code, 200)
             retrieved = validated_xml(response.content).find(
                 "o:GetRecord/o:record/o:header", NS

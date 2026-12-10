@@ -11,11 +11,13 @@ from ai4papi.main import app
 
 NS = {"o": "http://www.openarchives.org/OAI/2.0/"}
 SCHEMA = Path(__file__).parents[1] / "fixtures/oai/OAI-PMH.xsd"
-EXPECTED = [(
-    "oai_dc",
-    "http://www.openarchives.org/OAI/2.0/oai_dc.xsd",
-    "http://www.openarchives.org/OAI/2.0/oai_dc/",
-)]
+EXPECTED = [
+    (
+        "oai_dc",
+        "http://www.openarchives.org/OAI/2.0/oai_dc.xsd",
+        "http://www.openarchives.org/OAI/2.0/oai_dc/",
+    )
+]
 
 
 class MetadataFormatTests(unittest.IsolatedAsyncioTestCase):
@@ -24,14 +26,18 @@ class MetadataFormatTests(unittest.IsolatedAsyncioTestCase):
             transport=ASGITransport(app=app), base_url="http://testserver"
         )
         self.addAsyncCleanup(self.client.aclose)
-        self.modules = self.enterContext(patch(
-            "ai4papi.routers.v1.catalog.modules.Modules.get_items",
-            return_value={"shared-name": {}},
-        ))
-        self.tools = self.enterContext(patch(
-            "ai4papi.routers.v1.catalog.tools.Tools.get_items",
-            return_value={"shared-name": {}},
-        ))
+        self.modules = self.enterContext(
+            patch(
+                "ai4papi.routers.v1.catalog.modules.Modules.get_items",
+                return_value={"shared-name": {}},
+            )
+        )
+        self.tools = self.enterContext(
+            patch(
+                "ai4papi.routers.v1.catalog.tools.Tools.get_items",
+                return_value={"shared-name": {}},
+            )
+        )
         for target in (
             "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
             "ai4papi.routers.v1.catalog.tools.Tools.get_metadata",
@@ -55,9 +61,10 @@ class MetadataFormatTests(unittest.IsolatedAsyncioTestCase):
         etree.XMLSchema(etree.parse(str(SCHEMA))).assertValid(root)
         self.assertIsNone(root.find("o:error", NS))
         return [
-            tuple(item.findtext("o:" + field, namespaces=NS) for field in (
-                "metadataPrefix", "schema", "metadataNamespace"
-            ))
+            tuple(
+                item.findtext("o:" + field, namespaces=NS)
+                for field in ("metadataPrefix", "schema", "metadataNamespace")
+            )
             for item in root.findall("o:ListMetadataFormats/o:metadataFormat", NS)
         ]
 
@@ -84,8 +91,11 @@ class MetadataFormatTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_identifiers_do_not_consult_catalogs(self):
         for identifier in (
-            "missing", "oai:other.eu:module:x", "oai:ai4eosc.eu:dataset:x",
-            "oai:ai4eosc.eu:module:", "oai:ai4eosc.eu:tool:a/b",
+            "missing",
+            "oai:other.eu:module:x",
+            "oai:ai4eosc.eu:dataset:x",
+            "oai:ai4eosc.eu:module:",
+            "oai:ai4eosc.eu:tool:a/b",
         ):
             for method in ("get", "post"):
                 response = await self.request(method, identifier=identifier)

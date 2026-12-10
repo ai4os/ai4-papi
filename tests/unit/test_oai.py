@@ -12,13 +12,19 @@ NS = {"o": "http://www.openarchives.org/OAI/2.0/"}
 class OAIHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         for kind, rows in (
-            ("modules", [
-                {"name": "a-first", "dates": {"updated": "2026-01-01"}},
-                {"name": "b-second", "dates": {"updated": "2026-01-02"}},
-            ]),
-            ("tools", [
-                {"name": "example-tool", "dates": {"updated": "2026-01-03"}},
-            ]),
+            (
+                "modules",
+                [
+                    {"name": "a-first", "dates": {"updated": "2026-01-01"}},
+                    {"name": "b-second", "dates": {"updated": "2026-01-02"}},
+                ],
+            ),
+            (
+                "tools",
+                [
+                    {"name": "example-tool", "dates": {"updated": "2026-01-03"}},
+                ],
+            ),
         ):
             path = (
                 f"ai4papi.routers.v1.catalog.{kind}."
@@ -26,9 +32,9 @@ class OAIHTTPTests(unittest.IsolatedAsyncioTestCase):
             )
             self.enterContext(patch(path + ".get_summary", return_value=rows))
             metadata = {row["name"]: {**row, "title": row["name"]} for row in rows}
-            self.enterContext(patch(
-                path + ".get_metadata", side_effect=metadata.__getitem__
-            ))
+            self.enterContext(
+                patch(path + ".get_metadata", side_effect=metadata.__getitem__)
+            )
         # ASGITransport does not start application lifespan tasks.
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"

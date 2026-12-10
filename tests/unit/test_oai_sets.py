@@ -78,9 +78,8 @@ class ListSetsTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assert_error(
             await self.request(
-                "get", resumptionToken=encodeResumptionToken(
-                    {"metadataPrefix": "oai_dc"}, 2
-                )
+                "get",
+                resumptionToken=encodeResumptionToken({"metadataPrefix": "oai_dc"}, 2),
             ),
             "badResumptionToken",
         )

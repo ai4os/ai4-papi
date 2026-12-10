@@ -26,12 +26,9 @@ def get_record(metadataPrefix, identifier):
     except HTTPException as exc:
         if exc.status_code == 404:
             raise error.IdDoesNotExistError(identifier) from exc
-        raise GetRecordUnavailable(
-            "Catalog metadata could not be retrieved"
-        ) from exc
+        raise GetRecordUnavailable("Catalog metadata could not be retrieved") from exc
     except Exception as exc:
         raise GetRecordUnavailable(
             "Metadata conversion or date parsing failed"
         ) from exc
     return header, xml, None
-

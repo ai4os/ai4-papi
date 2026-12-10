@@ -138,9 +138,7 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/oai", params=self.params)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            validated_xml(response.content).findtext(
-                ".//o:datestamp", namespaces=NS
-            ),
+            validated_xml(response.content).findtext(".//o:datestamp", namespaces=NS),
             "1970-01-01T00:00:00Z",
         )
         for dates in ({}, {"updated": ""}, {"updated": "invalid"}):
@@ -222,12 +220,17 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.retrieve.assert_not_called()
 
-
     async def test_invalid_names_fail_before_retrieval_for_both_verbs(self):
         for kind in ("module", "tool"):
             for name in (
-                "", "two words", " leading", "trailing ",
-                "a\tb", "a\nb", "a:b", "a/b",
+                "",
+                "two words",
+                " leading",
+                "trailing ",
+                "a\tb",
+                "a\nb",
+                "a:b",
+                "a/b",
             ):
                 identifier = f"oai:ai4eosc.eu:{kind}:{name}"
                 for verb in ("GetRecord", "ListMetadataFormats"):
@@ -246,7 +249,8 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(response.status_code, 200)
                             self.assertEqual(
                                 validated_xml(response.content)
-                                .find("o:error", NS).get("code"),
+                                .find("o:error", NS)
+                                .get("code"),
                                 "idDoesNotExist",
                             )
         self.retrieve.assert_not_called()
@@ -255,19 +259,27 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bad_header_prevents_conversion(self):
         for dates in (
-            None, {}, {"updated": ""}, {"updated": "2025-02-30"},
-            {"updated": "2025-7-8"}, {"updated": "2025-07-08T00:00:00Z"},
+            None,
+            {},
+            {"updated": ""},
+            {"updated": "2025-02-30"},
+            {"updated": "2025-7-8"},
+            {"updated": "2025-07-08T00:00:00Z"},
         ):
             for kind, retrieve in (("module", self.retrieve), ("tool", self.tools)):
                 retrieve.return_value = {"title": "Example", "dates": dates}
                 for method in ("get", "post"):
                     params = {
-                        **self.params, "identifier": f"oai:ai4eosc.eu:{kind}:example"
+                        **self.params,
+                        "identifier": f"oai:ai4eosc.eu:{kind}:example",
                     }
-                    with patch(
-                        "ai4papi.oai.getrecord.convert_metadata",
-                        side_effect=AssertionError,
-                    ) as convert, self.assertLogs(level="ERROR"):
+                    with (
+                        patch(
+                            "ai4papi.oai.getrecord.convert_metadata",
+                            side_effect=AssertionError,
+                        ) as convert,
+                        self.assertLogs(level="ERROR"),
+                    ):
                         response = (
                             await self.client.get("/oai", params=params)
                             if method == "get"
@@ -279,9 +291,14 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_metadata_and_converter_errors_are_retryable(self):
         for data in (
-            None, [], {"title": "Example"},
-            {"title": "Example", "tags": ["invalid metadata"],
-             "dates": {"updated": "2025-07-08"}},
+            None,
+            [],
+            {"title": "Example"},
+            {
+                "title": "Example",
+                "tags": ["invalid metadata"],
+                "dates": {"updated": "2025-07-08"},
+            },
             {"title": 123, "dates": {"updated": "2025-07-08"}},
             {"title": "bad\x00title", "dates": {"updated": "2025-07-08"}},
         ):
@@ -289,17 +306,24 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
                 retrieve.return_value = data
                 original = deepcopy(data)
                 with self.subTest(data=data, kind=kind), self.assertLogs(level="ERROR"):
-                    response = await self.client.post("/oai", data={
-                        **self.params, "identifier": f"oai:ai4eosc.eu:{kind}:example"
-                    })
+                    response = await self.client.post(
+                        "/oai",
+                        data={
+                            **self.params,
+                            "identifier": f"oai:ai4eosc.eu:{kind}:example",
+                        },
+                    )
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.headers["retry-after"], "60")
                 self.assertEqual(data, original)
         self.retrieve.return_value = self.metadata
-        with patch(
-            "ai4papi.oai.getrecord.convert_metadata",
-            side_effect=RuntimeError("Mapper unavailable"),
-        ), self.assertLogs(level="ERROR"):
+        with (
+            patch(
+                "ai4papi.oai.getrecord.convert_metadata",
+                side_effect=RuntimeError("Mapper unavailable"),
+            ),
+            self.assertLogs(level="ERROR"),
+        ):
             response = await self.client.get("/oai", params=self.params)
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.headers["retry-after"], "60")
@@ -312,17 +336,22 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
                     self.subTest(kind=kind, status=status),
                     self.assertLogs(level="ERROR"),
                 ):
-                    response = await self.client.post("/oai", data={
-                        **self.params, "identifier": f"oai:ai4eosc.eu:{kind}:example"
-                    })
+                    response = await self.client.post(
+                        "/oai",
+                        data={
+                            **self.params,
+                            "identifier": f"oai:ai4eosc.eu:{kind}:example",
+                        },
+                    )
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.headers["retry-after"], "60")
 
     async def test_malformed_converter_output_is_retryable(self):
         for xml in ("<broken", "<wrong-root/>"):
-            with patch(
-                "ai4papi.oai.dublin_core.generate_mapping", return_value=xml
-            ), self.assertLogs(level="ERROR"):
+            with (
+                patch("ai4papi.oai.dublin_core.generate_mapping", return_value=xml),
+                self.assertLogs(level="ERROR"),
+            ):
                 response = await self.client.get("/oai", params=self.params)
             self.assertEqual(response.status_code, 503)
             self.assertEqual(response.headers["retry-after"], "60")
@@ -367,7 +396,8 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
             responses = (
                 await self.client.get("/oai?" + query),
                 await self.client.post(
-                    "/oai", content=query,
+                    "/oai",
+                    content=query,
                     headers={"content-type": "application/x-www-form-urlencoded"},
                 ),
             )

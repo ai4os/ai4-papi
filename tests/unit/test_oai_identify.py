@@ -111,9 +111,7 @@ class IdentifyConfigTests(unittest.TestCase):
         invalid = [None, {}]
         for key, values in {
             "repository_name": [None, "", "  ", 42],
-            "admin_emails": [
-                None, [], "admin@example.org", [""], ["invalid"], [None]
-            ],
+            "admin_emails": [None, [], "admin@example.org", [""], ["invalid"], [None]],
             "earliest_datestamp": [
                 None,
                 "1970-01-01",

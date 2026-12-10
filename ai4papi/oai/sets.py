@@ -11,4 +11,3 @@ COMMON_SETS = {"module": ("modules", "AI modules"), "tool": ("tools", "Tools")}
 def set_specs_for(kind):
     """Return the setSpecs for an identifier type resolved from an identifier."""
     return [COMMON_SETS[kind][0]]
-

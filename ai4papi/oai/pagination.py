@@ -29,7 +29,11 @@ class CatalogResumption(Resumption):
                 )
                 raw = dict(pairs)
                 if len(raw) != len(pairs) or not raw.keys() <= {
-                    "metadataPrefix", "set", "from_", "until", "cursor"
+                    "metadataPrefix",
+                    "set",
+                    "from_",
+                    "until",
+                    "cursor",
                 }:
                     raise ValueError("Unexpected or repeated token arguments")
                 if raw.get("metadataPrefix") not in METADATA_FORMATS:
@@ -50,12 +54,16 @@ class CatalogResumption(Resumption):
                 if "from_" in kw and "until" in kw and kw["from_"] > kw["until"]:
                     raise ValueError("Inverted token interval")
             except (
-                ValueError, TypeError, error.ErrorBase, error.DatestampError
+                ValueError,
+                TypeError,
+                error.ErrorBase,
+                error.DatestampError,
             ) as exc:
                 raise error.BadResumptionTokenError("Invalid resumption token") from exc
         try:
             method = (
-                self._server.listIdentifiers if verb == "ListIdentifiers"
+                self._server.listIdentifiers
+                if verb == "ListIdentifiers"
                 else self._server.listRecords
             )
             result = method(**kw)

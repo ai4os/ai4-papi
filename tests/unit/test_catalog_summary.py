@@ -16,7 +16,9 @@ class CatalogSummaryTests(unittest.TestCase):
         Catalog.get_summary.cache_clear()
         self.addCleanup(Catalog.get_summary.cache_clear)
         self.items = self.enterContext(
-            patch.object(self.catalog, "get_items", return_value={"first": {}, "second": {}})
+            patch.object(
+                self.catalog, "get_items", return_value={"first": {}, "second": {}}
+            )
         )
         self.metadata = {
             "title": "Example",
@@ -67,7 +69,8 @@ class CatalogSummaryTests(unittest.TestCase):
 
     def test_invalid_placeholders_are_only_rejected_in_strict_mode(self):
         self.retrieve.return_value = {
-            "title": "Unavailable", "tags": ["invalid metadata"]
+            "title": "Unavailable",
+            "tags": ["invalid metadata"],
         }
         self.assertEqual(len(self.catalog.get_summary()), 2)
         with self.assertRaisesRegex(ValueError, "first"):

@@ -27,7 +27,9 @@ NS = {
 
 def metadata(name, day):
     return {
-        "name": name, "title": f"Real <{name}> & 日本語", "author": ["José"],
+        "name": name,
+        "title": f"Real <{name}> & 日本語",
+        "author": ["José"],
         "description": "Full description missing from the summary",
         "links": {"source_code": f"https://example.org/{name}"},
         "dates": {"updated": f"2025-07-{day:02}"},
@@ -48,34 +50,42 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.client.aclose)
         self.data = {
-            "module": {row["name"]: row for row in (
-                metadata("z-last", 10), metadata("shared", 8), metadata("a-first", 8)
-            )},
-            "tool": {row["name"]: row for row in (
-                metadata("shared", 8), metadata("tool", 9)
-            )},
+            "module": {
+                row["name"]: row
+                for row in (
+                    metadata("z-last", 10),
+                    metadata("shared", 8),
+                    metadata("a-first", 8),
+                )
+            },
+            "tool": {
+                row["name"]: row for row in (metadata("shared", 8), metadata("tool", 9))
+            },
         }
         self.summaries = {}
         self.retrievals = {}
         for kind, path in (("module", "modules.Modules"), ("tool", "tools.Tools")):
             base = f"ai4papi.routers.v1.catalog.{path}"
             rows = [
-                {key: value for key, value in row.items()
-                 if key not in {"description", "links"}}
+                {
+                    key: value
+                    for key, value in row.items()
+                    if key not in {"description", "links"}
+                }
                 for row in deepcopy(list(self.data[kind].values()))
             ]
-            self.summaries[kind] = self.enterContext(patch(
-                base + ".get_summary", return_value=rows
-            ))
-            self.retrievals[kind] = self.enterContext(patch(
-                base + ".get_metadata", side_effect=self.data[kind].__getitem__
-            ))
-        self.converter = self.enterContext(patch(
-            "ai4papi.oai.getrecord.convert_metadata", wraps=convert_metadata
-        ))
-        self.enterContext(patch(
-            "ai4papi.utils.session.get", side_effect=AssertionError
-        ))
+            self.summaries[kind] = self.enterContext(
+                patch(base + ".get_summary", return_value=rows)
+            )
+            self.retrievals[kind] = self.enterContext(
+                patch(base + ".get_metadata", side_effect=self.data[kind].__getitem__)
+            )
+        self.converter = self.enterContext(
+            patch("ai4papi.oai.getrecord.convert_metadata", wraps=convert_metadata)
+        )
+        self.enterContext(
+            patch("ai4papi.utils.session.get", side_effect=AssertionError)
+        )
 
     async def request(self, method="get", **params):
         params = {"verb": "ListRecords", **params}
@@ -107,14 +117,16 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
 
     def ids(self, records):
         return [
-            record.findtext("o:header/o:identifier", namespaces=NS) for record in records
+            record.findtext("o:header/o:identifier", namespaces=NS)
+            for record in records
         ]
 
     async def test_each_set_and_union_get_and_post(self):
         original = deepcopy(self.data)
         for method in ("get", "post"):
             for spec, kinds in (
-                ("modules", ["module"]), ("tools", ["tool"]),
+                ("modules", ["module"]),
+                ("tools", ["tool"]),
                 (None, ["module", "tool"]),
             ):
                 for mock in (*self.retrievals.values(), *self.summaries.values()):
@@ -124,7 +136,8 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
                 )
                 expected = sorted(
                     f"oai:ai4eosc.eu:{kind}:{name}"
-                    for kind in kinds for name in self.data[kind]
+                    for kind in kinds
+                    for name in self.data[kind]
                 )
                 self.assertEqual(self.ids(records), expected)
                 for record in records:
@@ -167,9 +180,11 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
             self.converter.reset_mock()
             for mock in self.retrievals.values():
                 mock.reset_mock()
-            records = await self.collect(method, metadataPrefix="oai_dc", **{
-                "from": "2025-07-08", "until": "2025-07-08"
-            })
+            records = await self.collect(
+                method,
+                metadataPrefix="oai_dc",
+                **{"from": "2025-07-08", "until": "2025-07-08"},
+            )
             self.assertEqual(len(records), 3)
             self.assertEqual(self.converter.call_count, 3)
             for kind in self.data:
@@ -177,9 +192,10 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("z-last", loaded)
                 self.assertNotIn("tool", loaded)
             records = await self.collect(
-                method, metadataPrefix="oai_dc", set="modules", **{
-                    "from": "2025-07-08T00:00:00Z", "until": "2025-07-10T00:00:00Z"
-                }
+                method,
+                metadataPrefix="oai_dc",
+                set="modules",
+                **{"from": "2025-07-08T00:00:00Z", "until": "2025-07-10T00:00:00Z"},
             )
             self.assertEqual(len(records), 3)
             self.assertTrue(all(":module:" in value for value in self.ids(records)))
@@ -197,10 +213,16 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
             params = {"verb": "ListIdentifiers", "resumptionToken": token}
         for record, identifier_header in zip(records, listed_headers, strict=True):
             identifier = record.findtext("o:header/o:identifier", namespaces=NS)
-            root = self.xml(await self.client.get("/oai", params={
-                "verb": "GetRecord", "metadataPrefix": "oai_dc",
-                "identifier": identifier,
-            }))
+            root = self.xml(
+                await self.client.get(
+                    "/oai",
+                    params={
+                        "verb": "GetRecord",
+                        "metadataPrefix": "oai_dc",
+                        "identifier": identifier,
+                    },
+                )
+            )
             single = root.find("o:GetRecord/o:record", NS)
             self.assertEqual(normalized(record), normalized(single))
             self.assertEqual(
@@ -214,8 +236,14 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
                 ({"metadataPrefix": "other"}, "cannotDisseminateFormat"),
                 ({"metadataPrefix": "oai_dc", "set": "default"}, "noRecordsMatch"),
                 ({"metadataPrefix": "oai_dc", "set": "unknown"}, "noRecordsMatch"),
-                ({"metadataPrefix": "oai_dc",
-                  "from": "2025-07-10", "until": "2025-07-08"}, "badArgument"),
+                (
+                    {
+                        "metadataPrefix": "oai_dc",
+                        "from": "2025-07-10",
+                        "until": "2025-07-08",
+                    },
+                    "badArgument",
+                ),
                 ({"metadataPrefix": "oai_dc", "from": "2025-02-30"}, "badArgument"),
                 ({"metadataPrefix": "oai_dc", "from": "2030-01-01"}, "noRecordsMatch"),
                 ({"metadataPrefix": "oai_dc", "identifier": "x"}, "badArgument"),
@@ -252,14 +280,21 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         self.error(
             await self.request(resumptionToken=token, set="modules"), "badArgument"
         )
-        query = urlencode([
-            ("verb", "ListRecords"),
-            ("metadataPrefix", "oai_dc"), ("metadataPrefix", "oai_dc"),
-        ])
-        self.error(await self.client.post(
-            "/oai", content=query,
-            headers={"content-type": "application/x-www-form-urlencoded"}
-        ), "badArgument")
+        query = urlencode(
+            [
+                ("verb", "ListRecords"),
+                ("metadataPrefix", "oai_dc"),
+                ("metadataPrefix", "oai_dc"),
+            ]
+        )
+        self.error(
+            await self.client.post(
+                "/oai",
+                content=query,
+                headers={"content-type": "application/x-www-form-urlencoded"},
+            ),
+            "badArgument",
+        )
 
     async def assert_retryable(self, **params):
         with self.assertLogs(level="ERROR"):
@@ -276,17 +311,20 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
     async def test_disappearing_item_and_header_change_are_retryable(self):
         original = deepcopy(self.data["module"]["shared"])
         for failure in (
-            HTTPException(status_code=404), RuntimeError("Catalog offline"),
+            HTTPException(status_code=404),
+            RuntimeError("Catalog offline"),
             {**original, "dates": {"updated": "2025-07-09"}},
             {**original, "dates": {}},
             {**original, "tags": ["invalid metadata"]},
         ):
+
             def retrieve(name):
                 if name != "shared":
                     return self.data["module"][name]
                 if isinstance(failure, Exception):
                     raise failure
                 return failure
+
             self.retrievals["module"].side_effect = retrieve
             await self.assert_retryable(metadataPrefix="oai_dc", set="modules")
 
@@ -296,9 +334,13 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         for changed in (
             make_header("tool", "shared", self.data["tool"]["shared"]),
             Header(None, selected.identifier(), selected.datestamp(), ["tools"], False),
-            Header(None, selected.identifier(), selected.datestamp(), ["modules"], True),
+            Header(
+                None, selected.identifier(), selected.datestamp(), ["modules"], True
+            ),
         ):
-            with patch("ai4papi.oai.records.get_record", return_value=(changed, "", None)):
+            with patch(
+                "ai4papi.oai.records.get_record", return_value=(changed, "", None)
+            ):
                 with self.assertRaises(CatalogUnavailable):
                     selection[:1]
 

@@ -6,7 +6,7 @@ from lxml import etree
 
 from oai_xml import LocalSchemas, validated_xml
 
-RESPONSE = b'''<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+RESPONSE = b"""<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
   <responseDate>2025-07-08T00:00:00Z</responseDate>
   <request verb="GetRecord" metadataPrefix="oai_dc"
     identifier="oai:ai4eosc.eu:module:example">http://test/oai</request>
@@ -21,7 +21,7 @@ RESPONSE = b'''<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
       <dc:title>Example</dc:title>
     </oai_dc:dc></metadata>
   </record></GetRecord>
-</OAI-PMH>'''
+</OAI-PMH>"""
 
 
 class OAIValidationTests(unittest.TestCase):
@@ -44,9 +44,7 @@ class OAIValidationTests(unittest.TestCase):
                 validated_xml(content)
 
     def test_invalid_oai_header_fails_full_document_validation(self):
-        content = RESPONSE.replace(
-            b"<datestamp>2025-07-08T00:00:00Z</datestamp>", b""
-        )
+        content = RESPONSE.replace(b"<datestamp>2025-07-08T00:00:00Z</datestamp>", b"")
         with self.assertRaises(etree.DocumentInvalid):
             validated_xml(content)
 
@@ -56,12 +54,15 @@ class OAIValidationTests(unittest.TestCase):
         parser.resolvers.add(resolver)
         with self.assertRaisesRegex(OSError, "local fixture registry"):
             resolver.resolve("https://example.org/not-vendored.xsd", None, None)
-        document = etree.fromstring(b'''
+        document = etree.fromstring(
+            b"""
           <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
             <xs:import namespace="urn:unknown"
               schemaLocation="https://example.org/not-vendored.xsd"/>
           </xs:schema>
-        ''', parser)
+        """,
+            parser,
+        )
         # libxml2 wraps resolver errors while compiling an imported schema.
         with self.assertRaises(etree.XMLSchemaParseError):
             etree.XMLSchema(document)

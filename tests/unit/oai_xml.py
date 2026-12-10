@@ -15,8 +15,7 @@ class LocalSchemas(etree.Resolver):
         sources = {
             OAI + "OAI-PMH.xsd": "OAI-PMH.xsd",
             OAI + "oai_dc.xsd": "oai_dc.xsd",
-            "http://dublincore.org/schemas/xmls/simpledc20021212.xsd":
-                "simpledc20021212.xsd",
+            "http://dublincore.org/schemas/xmls/simpledc20021212.xsd": "simpledc20021212.xsd",
             "http://www.w3.org/2001/03/xml.xsd": "xml.xsd",
         }
         if url not in sources:
@@ -29,12 +28,15 @@ class LocalSchemas(etree.Resolver):
 def oai_schema():
     parser = etree.XMLParser(load_dtd=False, resolve_entities=False, no_network=True)
     parser.resolvers.add(LocalSchemas())
-    schema = etree.fromstring(f'''
+    schema = etree.fromstring(
+        f'''
         <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
           <xs:import namespace="{OAI}" schemaLocation="{OAI}OAI-PMH.xsd"/>
           <xs:import namespace="{OAI_DC}" schemaLocation="{OAI}oai_dc.xsd"/>
         </xs:schema>
-    '''.encode(), parser)
+    '''.encode(),
+        parser,
+    )
     return etree.XMLSchema(schema)
 
 

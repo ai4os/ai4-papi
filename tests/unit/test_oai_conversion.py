@@ -60,6 +60,7 @@ class ConversionTests(unittest.TestCase):
 
     def test_artifacts_are_the_mapper_input_and_output(self):
         from ai4papi.oai import dublin_core
+
         with tempfile.TemporaryDirectory() as directory:
             with patch(
                 "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
