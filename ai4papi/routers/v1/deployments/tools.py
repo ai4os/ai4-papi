@@ -4,7 +4,6 @@ import os
 import json
 import re
 import secrets
-import subprocess
 import types
 import uuid
 
@@ -345,8 +344,16 @@ def create_deployment(
                 detail="Your IDE needs a password of at least 9 characters.",
             )
 
+        # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
+        # of /webdav.
+        if user_conf["storage"]["rclone_vendor"] == "nextcloud":
+            user_conf["storage"]["rclone_url"] = (
+                f"{user_conf['storage']['rclone_url']}/remote.php/dav/files/{user_conf['storage']['rclone_user']}"
+            )
+
         # Replace the Nomad job template
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -381,7 +388,7 @@ def create_deployment(
                 "MAILING_TOKEN": os.getenv("MAILING_TOKEN", default=""),
                 "PROJECT_NAME": papiconf.MAIN_CONF["nomad"]["namespaces"][vo].upper(),
                 "TODAY": str(datetime.date.today()),
-            }
+            },
         )
 
         # Convert template to Nomad conf
@@ -395,10 +402,9 @@ def create_deployment(
             # Delete GPU section in CPU deployments
             usertask["Env"]["NVIDIA_VISIBLE_DEVICES"] = "none"
             usertask["Resources"]["Devices"] = None
-        else:
+        elif not user_conf["hardware"]["gpu_type"]:
             # If gpu_type not provided, remove constraint to GPU model
-            if not user_conf["hardware"]["gpu_type"]:
-                usertask["Resources"]["Devices"][0]["Constraints"] = None
+            usertask["Resources"]["Devices"][0]["Constraints"] = None
 
         # If storage credentials not provided, remove all storage-related tasks
         rclone = {
@@ -408,13 +414,9 @@ def create_deployment(
             exclude_tasks = ["storage_mount", "storage_cleanup", "dataset_download"]
         else:
             # Obscure rclone password on behalf of user
-            obscured = subprocess.run(
-                [f"rclone obscure {user_conf['storage']['rclone_password']}"],
-                shell=True,
-                capture_output=True,
-                text=True,
+            usertask["Env"]["RCLONE_CONFIG_RSHARE_PASS"] = utils.rclone_obscure(
+                user_conf["storage"]["rclone_password"]
             )
-            usertask["Env"]["RCLONE_CONFIG_RSHARE_PASS"] = obscured.stdout.strip()
 
             # If datasets provided, replicate 'dataset_download' task as many times as needed
             if user_conf["storage"]["datasets"]:
@@ -430,6 +432,76 @@ def create_deployment(
 
         tasks[:] = [t for t in tasks if t["Name"] not in exclude_tasks]
 
+    # Deploy the server and all simulated clients on one site.
+    elif tool_name == "arena-simulation-fedllm":
+        storage = user_conf["storage"]
+        if not all(v for k, v in storage.items() if k.startswith("rclone")):
+            raise HTTPException(400, "You must fill all RCLONE-related variables.")
+        if len(storage["datasets"]) != 1:
+            raise HTTPException(
+                400, "Provide one dataset to download for the simulation."
+            )
+
+        if not user_conf["fed_llm_simulation"]["data_file_name"]:
+            raise HTTPException(400, "Provide the training CSV path in Nextcloud.")
+
+        # Check IDE password length
+        if len(user_conf["general"]["jupyter_password"]) < 9:
+            raise HTTPException(
+                status_code=400,
+                detail="Your IDE needs a password of at least 9 characters.",
+            )
+
+        hardware = user_conf["hardware"]
+        dataset = storage["datasets"][0]
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
+            {
+                "JOB_UUID": job_uuid,
+                "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+                "PRIORITY": priority,
+                "OWNER": auth_info["id"],
+                "OWNER_NAME": auth_info["name"],
+                "OWNER_EMAIL": auth_info["email"],
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
+                "BASE_DOMAIN": base_domain,
+                "DOCKER_IMAGE": user_conf["general"]["docker_image"],
+                "CPU_NUM": hardware["cpu_num"],
+                "RAM": hardware["ram"],
+                "DISK": hardware["disk"],
+                "SHARED_MEMORY": int(hardware["ram"] * 10**6 * 0.5),
+                "GPU_NUM": hardware["gpu_num"],
+                "GPU_MODELNAME": user_conf["hardware"]["gpu_type"],
+                "JUPYTER_PASSWORD": user_conf["general"]["jupyter_password"],
+                "RCLONE_CONFIG_RSHARE_URL": user_conf["storage"]["rclone_url"],
+                "RCLONE_CONFIG_RSHARE_VENDOR": user_conf["storage"]["rclone_vendor"],
+                "RCLONE_CONFIG_RSHARE_USER": user_conf["storage"]["rclone_user"],
+                "RCLONE_CONFIG_RSHARE_PASS": user_conf["storage"]["rclone_password"],
+                "RCLONE_CONFIG": user_conf["storage"]["rclone_conf"],
+                "DATASET_DOI": dataset["doi"],
+                "DATASET_FORCE_PULL": str(dataset["force_pull"]).lower(),
+            },
+        )
+        nomad_conf = nomad_utils.load_job_conf(nomad_conf_str)
+        tasks = {t["Name"]: t for t in nomad_conf["TaskGroups"][0]["Tasks"]}
+        usertask = tasks["main"]
+
+        # Add specific FedLLM envars
+        usertask["Env"] |= {
+            key.upper(): str(value)
+            for key, value in user_conf["fed_llm_simulation"].items()
+        }
+
+        # Modify the GPU section
+        if hardware["gpu_num"] <= 0:
+            # Delete GPU section in CPU deployments
+            usertask["Env"]["NVIDIA_VISIBLE_DEVICES"] = "none"
+            usertask["Resources"]["Devices"] = None
+        elif not user_conf["hardware"]["gpu_type"]:
+            # If gpu_type not provided, remove constraint to GPU model
+            usertask["Resources"]["Devices"][0]["Constraints"] = None
+
     elif tool_name == "arena-fl-server-llm":
         # Check IDE password length
         if len(user_conf["general"]["jupyter_password"]) < 9:
@@ -439,7 +511,8 @@ def create_deployment(
             )
 
         # Replace the Nomad job template
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -464,7 +537,7 @@ def create_deployment(
                 "NUM_EPOCHS": user_conf["fed_llm_server"]["num_epochs"],
                 "FRACTION_TRAIN": user_conf["fed_llm_server"]["fraction_train"],
                 "FRACTION_EVALUATE": user_conf["fed_llm_server"]["fraction_evaluate"],
-            }
+            },
         )
 
         nomad_conf = nomad_utils.load_job_conf(nomad_conf_str)
@@ -480,7 +553,7 @@ def create_deployment(
             usertask["Config"]["args"] = [f"--{service}"]
 
     # Deploy a Federated server
-    if tool_name == "ai4os-federated-server":
+    elif tool_name == "ai4os-federated-server":
         # Create a default secret for the Federated Server
         _ = ai4secrets.create_secret(
             vo=vo,
@@ -496,7 +569,8 @@ def create_deployment(
         )
 
         # Replace the Nomad job template
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -504,12 +578,8 @@ def create_deployment(
                 "OWNER": auth_info["id"],
                 "OWNER_NAME": auth_info["name"],
                 "OWNER_EMAIL": auth_info["email"],
-                "TITLE": user_conf["general"]["title"][
-                    :45
-                ],  # keep only 45 first characters
-                "DESCRIPTION": user_conf["general"]["desc"][
-                    :1000
-                ],  # limit to 1K characters
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "CODE_CARBON": user_conf["general"]["co2"],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
@@ -537,7 +607,7 @@ def create_deployment(
                 "NOISE_MULT": user_conf["flower"]["noise_mult"],
                 "SAMPLED_CLIENTS": user_conf["flower"]["sampled_clients"],
                 "CLIP_NORM": user_conf["flower"]["clip_norm"],
-            }
+            },
         )
 
         # Convert template to Nomad conf
@@ -576,6 +646,13 @@ def create_deployment(
                 detail="You must fill all RCLONE-related variables.",
             )
 
+        # Nextcloud chunked uploads require you to use the /dav/files/USER endpoint instead
+        # of /webdav.
+        if user_conf["storage"]["rclone_vendor"] == "nextcloud":
+            user_conf["storage"]["rclone_url"] = (
+                f"{user_conf['storage']['rclone_url']}/remote.php/dav/files/{user_conf['storage']['rclone_user']}"
+            )
+
         # Replace the Nomad job template
         job_title = re.sub(
             r'[<>:"/\\|?* ]',
@@ -583,7 +660,8 @@ def create_deployment(
             user_conf["general"]["title"][:45],
         )  # make title foldername-friendly
 
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -591,12 +669,8 @@ def create_deployment(
                 "OWNER": auth_info["id"],
                 "OWNER_NAME": auth_info["name"],
                 "OWNER_EMAIL": auth_info["email"],
-                "TITLE": user_conf["general"]["title"][
-                    :45
-                ],  # keep only 45 first characters
-                "DESCRIPTION": user_conf["general"]["desc"][
-                    :1000
-                ],  # limit to 1K characters
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
                 "CVAT_USERNAME": user_conf["general"]["cvat_username"],
@@ -608,7 +682,7 @@ def create_deployment(
                 "RCLONE_CONFIG_RSHARE_USER": user_conf["storage"]["rclone_user"],
                 "RCLONE_CONFIG_RSHARE_PASS": user_conf["storage"]["rclone_password"],
                 "RCLONE_CONFIG": user_conf["storage"]["rclone_conf"],
-            }
+            },
         )
 
         # Convert template to Nomad conf
@@ -624,7 +698,8 @@ def create_deployment(
             )
 
         # Replace the Nomad job template
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -647,13 +722,15 @@ def create_deployment(
                 # so replace any disallowed character (e.g. dots in
                 # "vo.ai4eosc.eu") with an underscore
                 "NVFL_ORGANIZATION": re.sub(r"\W", "_", vo),
-                "NVFL_SERVER1": "%s-server.${meta.domain}-%s" % (job_uuid, base_domain),
+                "NVFL_SERVER1": nomad_utils.Raw(
+                    "%s-server.${meta.domain}-%s" % (job_uuid, base_domain)
+                ),
                 "NVFL_SHORTNAME": job_uuid[:16],
                 "NVFL_APP_LOCATION": user_conf["nvflare"]["app_location"],
                 "NVFL_STARTING_DATE": user_conf["nvflare"]["starting_date"],
                 "NVFL_END_DATE": user_conf["nvflare"]["end_date"],
                 "NVFL_PUBLIC_PROJECT": user_conf["nvflare"]["public_project"],
-            }
+            },
         )
 
         # Convert template to Nomad conf
@@ -699,7 +776,8 @@ def create_deployment(
                 secret_data={"token": api_token},
                 authorization=auth_arg,
             )
-            api_endpoint = (
+            # Server-built value with Nomad runtime interpolation: inserted verbatim
+            api_endpoint = nomad_utils.Raw(
                 f"https://vllm-{job_uuid}" + ".${meta.domain}" + f"-{base_domain}/v1"
             )
 
@@ -729,7 +807,8 @@ def create_deployment(
                 )
 
         # Replace the Nomad job template
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -741,13 +820,13 @@ def create_deployment(
                 "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
-                "VLLM_ARGS": json.dumps(vllm_args),
+                "VLLM_ARGS": nomad_utils.Raw(json.dumps(vllm_args)),
                 "API_TOKEN": api_token,
                 "API_ENDPOINT": api_endpoint,
                 "HUGGINGFACE_TOKEN": user_conf["llm"]["HF_token"],
                 "OPEN_WEBUI_USERNAME": user_conf["llm"]["ui_username"],
                 "OPEN_WEBUI_PASSWORD": user_conf["llm"]["ui_password"],
-            }
+            },
         )
 
         # Convert template to Nomad conf
@@ -782,7 +861,8 @@ def create_deployment(
     # Deploy AI4Life tool
     elif tool_name == "ai4os-ai4life-loader":
         # Replace the Nomad job template
-        nomad_conf_str = nomad_template.safe_substitute(
+        nomad_conf_str = nomad_utils.render_job(
+            nomad_template,
             {
                 "JOB_UUID": job_uuid,
                 "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -790,12 +870,8 @@ def create_deployment(
                 "OWNER": auth_info["id"],
                 "OWNER_NAME": auth_info["name"],
                 "OWNER_EMAIL": auth_info["email"],
-                "TITLE": user_conf["general"]["title"][
-                    :45
-                ],  # keep only 45 first characters
-                "DESCRIPTION": user_conf["general"]["desc"][
-                    :1000
-                ],  # limit to 1K characters
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
                 "BASE_DOMAIN": base_domain,
                 "HOSTNAME": job_uuid,
                 "DOCKER_IMAGE": user_conf["general"]["docker_image"],
@@ -808,7 +884,7 @@ def create_deployment(
                 # Limit at 50% of RAM memory, in bytes
                 "GPU_NUM": user_conf["hardware"]["gpu_num"],
                 "GPU_MODELNAME": user_conf["hardware"]["gpu_type"],
-            }
+            },
         )
 
         # Convert template to Nomad conf
@@ -821,10 +897,22 @@ def create_deployment(
         if user_conf["hardware"]["gpu_num"] <= 0:
             # Delete GPU section in CPU deployments
             usertask["Resources"]["Devices"] = None
-        else:
+        elif not user_conf["hardware"]["gpu_type"]:
             # If gpu_type not provided, remove constraint to GPU model
-            if not user_conf["hardware"]["gpu_type"]:
-                usertask["Resources"]["Devices"][0]["Constraints"] = None
+            usertask["Resources"]["Devices"][0]["Constraints"] = None
+
+    # Sometimes the user wants the deployment to land in a particular datacenter to comply
+    # with ISO or privacy requirements (i.e. data must not leave the datacenter)
+    if user_conf["general"]["datacenter"]:
+        constraints = nomad_conf.get("Constraints") or []
+        constraints.append(
+            {
+                "LTarget": "${node.datacenter}",
+                "Operand": "=",
+                "RTarget": user_conf["general"]["datacenter"],
+            }
+        )
+        nomad_conf["Constraints"] = constraints
 
     # Add affinity for greener nodes
     nomad_conf = green_director.add_green_affinities(

@@ -23,7 +23,6 @@ This means you cannot name your modules like those names (eg. tags, detail, etc)
 """
 
 import configparser
-import importlib
 import json
 import re
 from typing import Annotated
@@ -32,6 +31,8 @@ import yaml
 
 import ai4_metadata
 import ai4_metadata.exceptions
+from ai4_metadata.mapping import registry
+from ai4_metadata.mapping.profiles import base as profiles_base
 from cachetools import cached, TTLCache
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
@@ -50,16 +51,10 @@ security = HTTPBearer()
 JENKINS_TOKEN = papiconf.load_env("JENKINS_TOKEN")
 
 # Check conversions supported in ai4-metadata
-supported_profiles = [i.name for i in ai4_metadata.mapping.SupportedOutputProfiles]
-mappers = {
-    i: importlib.import_module(
-        f"ai4_metadata.mapping.profiles.{'oaidc' if i == 'oai_dc' else i}"
-    )
-    for i in supported_profiles
-}
+supported_profiles = registry.list_profiles()
 supported_accepts = []
-for m in mappers.values():
-    supported_accepts += [f.value for f in m.SupportedOutputFormats]
+for p in supported_profiles:
+    supported_accepts += [f.value for f in registry.get_profile(p).output_formats]
 
 # Define mapping from accept-types to ai4-metadata values
 fmt_map = {
@@ -205,8 +200,10 @@ class Catalog:
           Profile used to change the output format of the metadata.
           Has to be used jointly with the accept-type.
           For example:
-          * profile: `mldcatap`; accept-type: `application/ld+json`
-          * profile: `mldcatap`; accept-type: `text/turtle`
+          * profile: `mldcat-ap`; accept-type: `application/ld+json`
+          * profile: `mldcat-ap`; accept-type: `text/turtle`
+          * profile: `fair4ml`; accept-type: `application/ld+json`
+          * profile: `fair4ml`; accept-type: `text/turtle`
 
           Using an empty profile paired with an accept-type `application/json` will
           return the unmodified AI4OS metadata.
@@ -241,7 +238,13 @@ class Catalog:
                 # Sometimes even is the accept-type is supported in general,
                 # it might not be supported for a particular profile.
                 # So we use try/except to catch possible InvalidMapping errors.
-                mapped = mappers[profile].generate_mapping(
+                profile_obj = registry.get_profile(profile)
+                if fmt not in [f.value for f in profile_obj.output_formats]:
+                    raise ai4_metadata.exceptions.InvalidMappingError(
+                        msg=f"output format `{fmt}` not supported for `{profile}` profile."
+                    )
+                mapped = profiles_base.generate_mapping(
+                    profile=profile_obj,
                     from_profile="ai4os",
                     from_metadata=metadata,
                     to_format=fmt,

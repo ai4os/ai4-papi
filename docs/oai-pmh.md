@@ -33,23 +33,17 @@ This separate example retrieves `dogs-breed-detector` by calling
 It makes a JSON-compatible copy and adds
 `identifier: oai:ai4eosc.eu:module:dogs-breed-detector`. The cached dictionary
 is not modified. The copy is passed in memory to
-`oaidc.generate_mapping(from_metadata=...)`; no JSON file is read by the mapper.
+`dublin_core.generate_mapping(from_metadata=...)`; no JSON file is read by the mapper.
 
-Activate the PAPI virtual environment and install the verified development
-converter for this experiment:
+The converter is bundled in `ai4papi/oai/dublin_core.py`, adapted from
+`ai4-metadata` commit `29e835829136262455d0fef136bee6c7e65ec221`
+(Apache-2.0). This preserves the verified XML mapping while allowing the
+REST catalog to use the profile registry in `ai4-metadata==2.5.0rc1`, as
+required by master. No development dependency override is needed.
 
 ```bash
-python -m pip install --force-reinstall --no-deps \
-  'ai4-metadata @ git+https://github.com/ai4os/ai4-metadata.git@29e835829136262455d0fef136bee6c7e65ec221'
 python examples/oai_convert_module.py
 ```
-
-The development branch still reports version 2.4.2, so `--force-reinstall` is
-needed to replace the published package of the same version. The project's
-general dependency in `pyproject.toml` remains unchanged. Mapper discovery has
-only been adjusted to resolve the profile `oai_dc` to its module `oaidc`; this
-does not add XML conversion to the REST catalog endpoints. PAPI may warn that
-the newly discovered `xml` format has no REST Accept-type mapping yet.
 
 Review the two outputs:
 
@@ -322,9 +316,8 @@ unknown schema imports. Schema validation runs only in tests; request handling
 retains its existing XML root/serialization checks without XSD network access.
 
 This step does not add formats, new caches, persistence, or GitHub lookups.
-The development ai4-metadata converter installation described above remains
-required; the generic project dependency still does not pin that development
-commit. A successful mapping is tested for XSD conformance but does not replace
+The bundled Dublin Core converter uses the same mapping as the previously
+verified development commit. A successful mapping is tested for XSD conformance but does not replace
 an editorial check of the field mapping for a harvesting consumer.
 
 

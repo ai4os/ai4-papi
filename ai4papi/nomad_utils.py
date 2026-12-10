@@ -8,7 +8,9 @@ Notes:
 """
 
 from datetime import datetime
+import math
 import re
+from string import Template
 import urllib3
 
 
@@ -319,7 +321,7 @@ def get_deployment(
         else:
             info["status"] = "error"
         # We have to return `placement failures message`.
-        info["error_msg"] = f"{evals[0].get('FailedTGAllocs', '')}"
+        info["error_msg"] = "FailedTGAllocs: " + f"{evals[0].get('FailedTGAllocs', '')}"
 
     else:
         # If no allocs and no evals, something probably went wrong
@@ -342,6 +344,148 @@ def get_deployment(
         }
 
     return info
+
+
+class Raw(str):
+    """
+    Marks a *trusted*, server-built value that must be inserted verbatim into a job
+    template by `render_job()` (eg. a JSON list used as an HCL list, or a string that
+    intentionally contains Nomad runtime interpolation like `${meta.domain}`).
+
+    Never wrap user-provided values with this class.
+    """
+
+
+# Contexts of a placeholder inside an HCL template
+_CODE, _STRING, _HEREDOC, _COMMENT = "code", "string", "heredoc", "comment"
+_HEREDOC_START = re.compile(r"<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\n")
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _hcl_contexts(text: str) -> list[str]:
+    """
+    Return, for each character of an HCL template, the syntactic context it lies in
+    (code, quoted string, heredoc or comment).
+
+    This is a lightweight scanner tailored to the job templates in `etc/`: it
+    understands double-quoted strings (with backslash escapes), heredocs (`<<EOF` and
+    `<<-EOF`) and `#`, `//` and `/* */` comments.
+    """
+    ctx = [_CODE] * len(text)
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            ctx[i : j + 1] = [_STRING] * (min(j + 1, n) - i)
+            i = j + 1
+        elif c == "#" or text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            ctx[i:j] = [_COMMENT] * (j - i)
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            ctx[i:j] = [_COMMENT] * (j - i)
+            i = j
+        elif m := _HEREDOC_START.match(text, i):
+            marker = m.group(1)
+            body_start = m.end()
+            end = re.compile(rf"^[ \t]*{re.escape(marker)}[ \t]*$", re.M)
+            m_end = end.search(text, body_start)
+            j = n if m_end is None else m_end.start()
+            ctx[body_start:j] = [_HEREDOC] * (j - body_start)
+            i = j if m_end is None else m_end.end()
+        else:
+            i += 1
+    return ctx
+
+
+def _escape_template_sequences(value: str) -> str:
+    """Escape HCL interpolation (`${`) and directive (`%{`) sequences."""
+    return value.replace("${", "$${").replace("%{", "%%{")
+
+
+def _render_value(name: str, value, context: str) -> str:
+    """
+    Convert a value to its HCL representation, given the context of the placeholder.
+    """
+    if isinstance(value, Raw):
+        return str(value)
+
+    if context == _CODE:
+        # Only plain numbers can be written outside of strings
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid value for parameter {name}: expected a number.",
+            )
+        if not math.isfinite(value):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid value for parameter {name}: expected a finite number.",
+            )
+        return str(value)
+
+    value = str(value)
+
+    if context == _STRING:
+        value = _CONTROL_CHARS.sub("", value)
+        value = (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\t", "\\t")
+        )
+        return _escape_template_sequences(value)
+
+    # Heredocs and comments are line based: a newline would allow closing them
+    if "\n" in value or "\r" in value or _CONTROL_CHARS.search(value):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid value for parameter {name}: line breaks are not allowed.",
+        )
+    if context == _COMMENT and "*/" in value:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid value for parameter {name}."
+        )
+    return _escape_template_sequences(value)
+
+
+def render_job(template: Template, values: dict) -> str:
+    """
+    Safe replacement for `template.safe_substitute(values)` for HCL job templates.
+
+    Placeholders are replaced with exactly the same semantics as `safe_substitute()`
+    (unknown placeholders and Nomad runtime variables like `${meta.domain}` are left
+    untouched, `$$` becomes `$`), but each value is escaped according to where the
+    placeholder is located, so that user values can never alter the structure of the
+    job:
+    * inside quoted strings: quotes, backslashes, newlines and HCL template sequences
+      (`${`, `%{`) are escaped,
+    * inside heredocs and comments: line breaks are rejected and HCL template
+      sequences are escaped,
+    * outside strings: only finite numbers are accepted.
+
+    Values wrapped in `Raw` are inserted verbatim.
+    """
+    text = template.template
+    contexts = _hcl_contexts(text)
+
+    def replace(match: re.Match) -> str:
+        name = match.group("named") or match.group("braced")
+        if name is not None:
+            if name not in values:
+                return match.group()
+            return _render_value(name, values[name], contexts[match.start()])
+        if match.group("escaped") is not None:
+            return template.delimiter
+        return match.group()  # invalid placeholder: left untouched
+
+    return template.pattern.sub(replace, text)
 
 
 def load_job_conf(

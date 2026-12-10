@@ -59,7 +59,7 @@ class ConversionTests(unittest.TestCase):
         self.assertIn("xmlns:xsi=", xml)
 
     def test_artifacts_are_the_mapper_input_and_output(self):
-        from ai4_metadata.mapping.profiles import oaidc
+        from ai4papi.oai import dublin_core
         with tempfile.TemporaryDirectory() as directory:
             with patch(
                 "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
@@ -70,7 +70,7 @@ class ConversionTests(unittest.TestCase):
             prepared = json.loads(json_path.read_text(encoding="utf-8"))
             self.assertEqual(
                 xml_path.read_text(encoding="utf-8"),
-                oaidc.generate_mapping(from_metadata=prepared),
+                dublin_core.generate_mapping(from_metadata=prepared),
             )
 
     def test_failures_do_not_write_artifacts(self):

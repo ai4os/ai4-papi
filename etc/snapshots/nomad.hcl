@@ -18,8 +18,8 @@ job "snapshot-${JOB_UUID}" {
 
   meta {
     owner       = "${OWNER}"  # user-id from OIDC
-    owner_name  = "${OWNER_NAME}"
-    owner_email = "${OWNER_EMAIL}"
+    owner_name  = ""  # set by PAPI after parsing the job (user-controlled values)
+    owner_email = ""  # are never templated into the job)
     title       = ""
     description = ""
 
@@ -124,10 +124,16 @@ for container_id in $container_ids; do
       DOCKER_IMAGE_NAME="registry.cloud.ai4eosc.eu/user-snapshots/${FORMATTED_OWNER}:${TARGET_JOB_ID}_${TIMESTAMP}"
 
       echo "Creating a snapshot of docker container"
-      sudo docker commit --change 'LABEL OWNER="${OWNER}" OWNER_NAME="${OWNER_NAME}" OWNER_EMAIL="${OWNER_EMAIL}" TITLE="${TITLE}" DESCRIPTION="${DESCRIPTION}" DATE="${SUBMIT_TIME}" VO="${VO}"' $container_id $DOCKER_IMAGE_NAME
+      # Label values come from the task environment (set by PAPI, already escaped for
+      # Dockerfile syntax). They are only ever expanded by bash inside double quotes,
+      # so they cannot inject shell commands.
+      sudo docker commit \
+        --change "LABEL OWNER=\"$PAPI_LABEL_OWNER\" OWNER_NAME=\"$PAPI_LABEL_OWNER_NAME\" OWNER_EMAIL=\"$PAPI_LABEL_OWNER_EMAIL\" TITLE=\"$PAPI_LABEL_TITLE\" DESCRIPTION=\"$PAPI_LABEL_DESCRIPTION\" DATE=\"$PAPI_LABEL_DATE\" VO=\"$PAPI_LABEL_VO\"" \
+        "$container_id" "$DOCKER_IMAGE_NAME"
 
       echo "Login on the registry"
-      echo "${HARBOR_ROBOT_PASSWORD}" | sudo docker login registry.cloud.ai4eosc.eu --username "${HARBOR_ROBOT_USER}" --password-stdin
+      # Use single quotes since robot usernames contain a literal '$' that must not be expanded by bash
+      echo '${HARBOR_ROBOT_PASSWORD}' | sudo docker login registry.cloud.ai4eosc.eu --username '${HARBOR_ROBOT_USER}' --password-stdin
 
       echo "Uploading image to registry"
       sudo docker push "$DOCKER_IMAGE_NAME"
