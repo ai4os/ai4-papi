@@ -13,7 +13,7 @@ def make_header(kind, name, metadata):
     validate_item_name(name)
     stamp = metadata["dates"]["updated"]
     if not isinstance(stamp, str) or not re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}", stamp
+        r"\d{4}-\d{2}-\d{2}", stamp, flags=re.ASCII
     ):
         raise ValueError(f"Invalid dates.updated for {kind}:{name}")
     # PAPI supplies repository dates with daily precision; oaipmh uses naive UTC.

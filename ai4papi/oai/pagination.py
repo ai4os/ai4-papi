@@ -13,6 +13,48 @@ from ai4papi.oai.sets import COMMON_SETS
 PAGE_SIZE = 2
 
 
+def _validate_token_arguments(token):
+    pairs = parse_qsl(unquote(token), keep_blank_values=True, strict_parsing=True)
+    raw = dict(pairs)
+    if len(raw) != len(pairs) or not raw.keys() <= {
+        "metadataPrefix",
+        "set",
+        "from_",
+        "until",
+        "cursor",
+    }:
+        raise ValueError("Unexpected or repeated token arguments")
+    if raw.get("metadataPrefix") not in METADATA_FORMATS:
+        raise ValueError("Unknown token format")
+    if "set" in raw and raw["set"] not in {spec for spec, _ in COMMON_SETS.values()}:
+        raise ValueError("Unknown token set")
+    for key in ("from_", "until"):
+        if key in raw and not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
+            raw[key],
+            flags=re.ASCII,
+        ):
+            raise ValueError("Invalid token date")
+
+
+def _decode_continuation(token, batch_size):
+    try:
+        _validate_token_arguments(token)
+        kw, cursor = decodeResumptionToken(token)
+        if cursor <= 0 or cursor % batch_size:
+            raise ValueError("Invalid token cursor")
+        if "from_" in kw and "until" in kw and kw["from_"] > kw["until"]:
+            raise ValueError("Inverted token interval")
+    except (
+        ValueError,
+        TypeError,
+        error.ErrorBase,
+        error.DatestampError,
+    ) as exc:
+        raise error.BadResumptionTokenError("Invalid resumption token") from exc
+    return kw, cursor
+
+
 class CatalogResumption(Resumption):
     def handleVerb(self, verb, kw):
         if verb == "ListSets" and "resumptionToken" in kw:
@@ -22,44 +64,7 @@ class CatalogResumption(Resumption):
         continuation = "resumptionToken" in kw
         cursor = 0
         if continuation:
-            try:
-                token = kw["resumptionToken"]
-                pairs = parse_qsl(
-                    unquote(token), keep_blank_values=True, strict_parsing=True
-                )
-                raw = dict(pairs)
-                if len(raw) != len(pairs) or not raw.keys() <= {
-                    "metadataPrefix",
-                    "set",
-                    "from_",
-                    "until",
-                    "cursor",
-                }:
-                    raise ValueError("Unexpected or repeated token arguments")
-                if raw.get("metadataPrefix") not in METADATA_FORMATS:
-                    raise ValueError("Unknown token format")
-                if "set" in raw and raw["set"] not in {
-                    spec for spec, _ in COMMON_SETS.values()
-                }:
-                    raise ValueError("Unknown token set")
-                for key in ("from_", "until"):
-                    if key in raw and not re.fullmatch(
-                        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
-                        raw[key],
-                    ):
-                        raise ValueError("Invalid token date")
-                kw, cursor = decodeResumptionToken(token)
-                if cursor <= 0 or cursor % self._batch_size:
-                    raise ValueError("Invalid token cursor")
-                if "from_" in kw and "until" in kw and kw["from_"] > kw["until"]:
-                    raise ValueError("Inverted token interval")
-            except (
-                ValueError,
-                TypeError,
-                error.ErrorBase,
-                error.DatestampError,
-            ) as exc:
-                raise error.BadResumptionTokenError("Invalid resumption token") from exc
+            kw, cursor = _decode_continuation(kw["resumptionToken"], self._batch_size)
         try:
             method = (
                 self._server.listIdentifiers

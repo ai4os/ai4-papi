@@ -46,6 +46,23 @@ def _object(value: object, path: str) -> dict:
     return value
 
 
+def _text_list(values, field):
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise exceptions.InvalidMappingError(f"{field}: expected a list of strings")
+    return [_text(value, f"{field}[{index}]") for index, value in enumerate(values)]
+
+
+def _descriptions(metadata):
+    seen = set()
+    for field in ("summary", "description"):
+        value = _text(metadata.get(field), field)
+        if value is not None and value not in seen:
+            seen.add(value)
+            yield value
+
+
 def generate_mapping(from_metadata: dict) -> str:
     """Generate standalone OAI Dublin Core XML from the mapped fields only."""
     if not isinstance(from_metadata, dict):
@@ -65,28 +82,15 @@ def generate_mapping(from_metadata: dict) -> str:
             ET.SubElement(root, f"{{{DC}}}{name}").text = value
 
     add("title", title)
-    authors = from_metadata.get("author")
-    if authors is not None:
-        if not isinstance(authors, list):
-            raise exceptions.InvalidMappingError("author: expected a list of strings")
-        for index, author in enumerate(authors):
-            add("creator", _text(author, f"author[{index}]"))
+    for author in _text_list(from_metadata.get("author"), "author"):
+        add("creator", author)
 
-    descriptions = set()
-    for field in ("summary", "description"):
-        value = _text(from_metadata.get(field), field)
-        if value is not None and value not in descriptions:
-            add("description", value)
-            descriptions.add(value)
+    for description in _descriptions(from_metadata):
+        add("description", description)
 
     for field in ("tags", "tasks", "categories"):
-        values = from_metadata.get(field)
-        if values is None:
-            continue
-        if not isinstance(values, list):
-            raise exceptions.InvalidMappingError(f"{field}: expected a list of strings")
-        for index, value in enumerate(values):
-            add("subject", _text(value, f"{field}[{index}]"))
+        for value in _text_list(from_metadata.get(field), field):
+            add("subject", value)
 
     add("identifier", _text(from_metadata.get("identifier"), "identifier"))
     links = _object(from_metadata.get("links"), "links")

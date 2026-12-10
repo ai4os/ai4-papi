@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 from ai4papi.oai.conversion import (
     IDENTIFIER as IDENTIFIER,
@@ -31,11 +32,16 @@ def run(output_dir):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--output-dir", type=Path, default=Path("/tmp/papi-oai-conversion")
+        "--output-dir",
+        type=Path,
+        help="Output directory (default: a new private temporary directory)",
     )
     args = parser.parse_args(argv)
     try:
-        paths = run(args.output_dir)
+        output_dir = args.output_dir
+        if output_dir is None:
+            output_dir = Path(tempfile.mkdtemp(prefix="papi-oai-conversion-"))
+        paths = run(output_dir)
     except Exception as exc:
         print(f"Conversion failed: {exc}", file=sys.stderr)
         return 1

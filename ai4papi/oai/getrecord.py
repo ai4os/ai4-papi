@@ -13,9 +13,9 @@ class GetRecordUnavailable(CatalogUnavailable):
     """Real metadata could not be retrieved, converted, or dated."""
 
 
-def get_record(metadataPrefix, identifier):
-    if metadataPrefix not in METADATA_FORMATS:
-        raise error.CannotDisseminateFormatError(metadataPrefix)
+def get_record(metadata_prefix, identifier):
+    if metadata_prefix not in METADATA_FORMATS:
+        raise error.CannotDisseminateFormatError(metadata_prefix)
     kind, catalog, name = resolve_identifier(identifier)
     try:
         metadata = catalog.get_metadata(name)

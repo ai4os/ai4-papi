@@ -40,9 +40,17 @@ def handle_parameters(server, pairs):
         return server.handleException({}, (type(exc), exc, exc.__traceback__))
 
 
-@router.api_route(
+@router.get(
     "/oai",
-    methods=["GET", "POST"],
+    operation_id="oai_harvest_get",
+    tags=["OAI-PMH"],
+    summary="OAI-PMH catalog metadata harvesting",
+    response_class=Response,
+    responses={200: {"content": {"text/xml": {}}}},
+)
+@router.post(
+    "/oai",
+    operation_id="oai_harvest_post",
     tags=["OAI-PMH"],
     summary="OAI-PMH catalog metadata harvesting",
     response_class=Response,

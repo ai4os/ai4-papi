@@ -42,17 +42,19 @@ REST catalog to use the profile registry in `ai4-metadata==2.5.0rc1`, as
 required by master. No development dependency override is needed.
 
 ```bash
-python examples/oai_convert_module.py
+python examples/oai_convert_module.py --output-dir ./papi-oai-conversion
 ```
 
 Review the two outputs:
 
 ```bash
-cat /tmp/papi-oai-conversion/dogs-breed-detector.json
-cat /tmp/papi-oai-conversion/dogs-breed-detector.oai_dc.xml
+cat ./papi-oai-conversion/dogs-breed-detector.json
+cat ./papi-oai-conversion/dogs-breed-detector.oai_dc.xml
 ```
 
 Use `--output-dir /another/directory` to choose a different output directory.
+Without this option, the script creates a private, unique temporary directory
+and prints the artifact paths. The files remain available after the script exits.
 Both artifacts are written only after retrieval, conversion and serialization
 succeed. Errors return a nonzero exit status with a message; PAPI's invalid
 metadata placeholders are rejected. Existing files are not replaced on a
@@ -369,3 +371,16 @@ curl 'http://127.0.0.1:8080/oai' \
 Tests validate complete ListRecords documents against the local OAI-PMH/DC
 schemas, compare their records with GetRecord and headers with ListIdentifiers,
 and check page-only conversion, selection filters, errors, and continuations.
+
+### Static analysis compatibility exceptions
+
+`OAIRepository` implements the `oaipmh` provider interface. The methods
+`getRecord`, `listMetadataFormats`, `listSets`, `listRecords`, and
+`listIdentifiers`, and the `metadataPrefix` parameters of `getRecord`,
+`listRecords`, and `listIdentifiers`, must retain their library-defined names:
+`oaipmh` dispatches to them by name and passes protocol parameters by keyword.
+The internal helpers use `snake_case`.
+
+In SonarCloud, accept the naming issues on these adapter methods and parameters
+as compatibility exceptions, with the justification above. Do not disable
+naming rules for the entire file or rename the protocol-facing interface.

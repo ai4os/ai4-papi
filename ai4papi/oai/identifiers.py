@@ -8,9 +8,14 @@ from ai4papi.oai.headers import make_header
 from ai4papi.oai.sets import COMMON_SETS
 
 
-def select_headers(metadataPrefix, set=None, from_=None, until=None):
-    if metadataPrefix not in METADATA_FORMATS:
-        raise error.CannotDisseminateFormatError(metadataPrefix)
+def _within_dates(header, from_, until):
+    stamp = header.datestamp()
+    return (from_ is None or stamp >= from_) and (until is None or stamp <= until)
+
+
+def select_headers(metadata_prefix, set=None, from_=None, until=None):
+    if metadata_prefix not in METADATA_FORMATS:
+        raise error.CannotDisseminateFormatError(metadata_prefix)
     if from_ is not None and until is not None and from_ > until:
         raise error.BadArgumentError("from must not be later than until")
     kinds = [
@@ -28,9 +33,7 @@ def select_headers(metadataPrefix, set=None, from_=None, until=None):
         for kind in kinds:
             for metadata in catalogs[kind].get_summary(strict=True):
                 header = make_header(kind, metadata["name"], metadata)
-                if (from_ is None or header.datestamp() >= from_) and (
-                    until is None or header.datestamp() <= until
-                ):
+                if _within_dates(header, from_, until):
                     headers.append(header)
     except Exception as exc:
         raise CatalogUnavailable(
@@ -41,5 +44,5 @@ def select_headers(metadataPrefix, set=None, from_=None, until=None):
     return sorted(headers, key=lambda header: header.identifier())
 
 
-def list_identifiers(metadataPrefix, set=None, from_=None, until=None):
-    return select_headers(metadataPrefix, set, from_, until)
+def list_identifiers(metadata_prefix, set=None, from_=None, until=None):
+    return select_headers(metadata_prefix, set, from_, until)

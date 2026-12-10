@@ -40,7 +40,7 @@ class RecordSelection(Sequence):
         return record
 
 
-def list_records(metadataPrefix, set=None, from_=None, until=None):
+def list_records(metadata_prefix, set=None, from_=None, until=None):
     return RecordSelection(
-        select_headers(metadataPrefix, set, from_, until), metadataPrefix
+        select_headers(metadata_prefix, set, from_, until), metadata_prefix
     )

@@ -37,7 +37,7 @@ class OAIRepository:
             raise ValueError("Invalid oai.admin_emails: expected a nonempty email list")
         try:
             if not isinstance(stamp, str) or not re.fullmatch(
-                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp, flags=re.ASCII
             ):
                 raise ValueError
             self.earliest_datestamp = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
@@ -61,6 +61,7 @@ class OAIRepository:
             toolkit_description=False,
         )
 
+    # oaipmh requires these method and keyword names; retain its public interface.
     def getRecord(self, metadataPrefix, identifier):
         return get_record(metadataPrefix, identifier)
 
