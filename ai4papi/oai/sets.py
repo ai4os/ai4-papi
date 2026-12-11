@@ -1,0 +1,13 @@
+"""Common OAI sets and the identifier-type association they use.
+
+Every module belongs to `modules` and every tool to `tools`; the
+association is shared by discovery, identifier lists, and record headers.
+"""
+
+# identifier type: (setSpec, setName)
+COMMON_SETS = {"module": ("modules", "AI modules"), "tool": ("tools", "Tools")}
+
+
+def set_specs_for(kind):
+    """Return the setSpecs for an identifier type resolved from an identifier."""
+    return [COMMON_SETS[kind][0]]

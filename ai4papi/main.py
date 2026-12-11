@@ -14,6 +14,7 @@ from fastapi_utils.tasks import repeat_every
 from ai4papi import energy as energy_accounting
 from ai4papi.conf import MAIN_CONF, paths, papi_branch, papi_commit
 from ai4papi.routers import v1
+from ai4papi.routers.oai import router as oai_router
 from ai4papi.routers.v1.stats.deployments import get_cluster_stats_bg
 
 
@@ -70,6 +71,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(v1.router, prefix="/v1")
+app.include_router(oai_router)
 
 
 @app.get(

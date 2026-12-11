@@ -26,7 +26,6 @@ import configparser
 import json
 import re
 from typing import Annotated
-import warnings
 import yaml
 
 import ai4_metadata
@@ -50,20 +49,20 @@ security = HTTPBearer()
 # Jenkins token is mandatory in production
 JENKINS_TOKEN = papiconf.load_env("JENKINS_TOKEN")
 
-# Check conversions supported in ai4-metadata
-supported_profiles = registry.list_profiles()
-supported_accepts = []
-for p in supported_profiles:
-    supported_accepts += [f.value for f in registry.get_profile(p).output_formats]
-
-# Define mapping from accept-types to ai4-metadata values
+# REST intentionally exposes JSON-LD and Turtle only. XML-only profiles remain
+# available to /oai without advertising unusable REST query parameter values.
 fmt_map = {
     "application/ld+json": "jsonld",
     "text/turtle": "ttl",
 }
-for f in supported_accepts:
-    if f not in fmt_map.values():
-        warnings.warn(f"Supported format {f} has no defined mapping.")
+supported_profiles = [
+    name
+    for name in registry.list_profiles()
+    if any(
+        fmt.value in fmt_map.values()
+        for fmt in registry.get_profile(name).output_formats
+    )
+]
 
 
 class Catalog:
@@ -141,9 +140,17 @@ class Catalog:
         tags_any: schemas.TagList = None,
         not_tags: schemas.TagList = None,
         not_tags_any: schemas.TagList = None,
+        *,
+        strict: bool = False,
     ):
         """
         Retrieve a list of all items' basic metadata.
+
+        With strict=True, propagate retrieval failures and reject invalid
+        metadata placeholders instead of returning an incomplete summary.
+        Strict and best-effort results use distinct existing cache entries;
+        failed calls are not cached. Protocol-specific date checks belong to
+        the consumer of the summary.
 
         Tag-related fields are kept to avoid breaking backward-compatibility but
         aren't actually serving any purpose.
@@ -154,7 +161,14 @@ class Catalog:
         for m in modules:
             try:
                 meta1 = self.get_metadata(m)
+                if strict and (
+                    not isinstance(meta1, dict)
+                    or "invalid metadata" in meta1.get("tags", [])
+                ):
+                    raise ValueError(f"Invalid catalog metadata for {m}")
             except Exception:
+                if strict:
+                    raise
                 # Avoid breaking the whole method if failing to retrieve a module
                 print(f"Error retrieving metadata: {m}")
                 continue
@@ -237,7 +251,7 @@ class Catalog:
                 if fmt == "jsonld":
                     return json.loads(mapped)
                 else:
-                    return PlainTextResponse(str(mapped))
+                    return PlainTextResponse(str(mapped), media_type=accept)
             except Exception as e:
                 status = (
                     415
@@ -253,7 +267,7 @@ class Catalog:
 
     @cached(
         cache=TTLCache(maxsize=1024, ttl=7 * 24 * 60 * 60),
-        key=lambda self, item_name, **kw: item_name,
+        key=lambda self, item_name, **kw: (self.repo, item_name),
     )
     def _get_metadata(
         self,
@@ -463,7 +477,7 @@ class Catalog:
         # Refresh metadata
         # We use "force=True" to also refresh Github info
         try:
-            self._get_metadata.cache.pop(item_name, None)
+            self._get_metadata.cache.pop((self.repo, item_name), None)
             self._get_metadata(item_name, force=True)
             return {"message": "Cache refreshed successfully"}
         except Exception as e:

@@ -5,6 +5,14 @@ self:  # info about the API endpoint
 
   domain: https://api.cloud.ai4eosc.eu
 
+oai:
+
+  repository_name: AI4EOSC Software Catalog
+  admin_emails:
+    - ai4eosc-support@listas.csic.es
+  # Conservative lower bound, not the service creation date or catalog minimum.
+  earliest_datestamp: "1970-01-01T00:00:00Z"
+
 auth:
 
   CORS_origins:  # allows requests to the API from these domains
