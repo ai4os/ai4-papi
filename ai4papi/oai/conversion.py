@@ -12,7 +12,7 @@ def convert_metadata(metadata, identifier=IDENTIFIER):
     """Return the exact mapper input and XML without changing cached metadata."""
     from fastapi.encoders import jsonable_encoder
 
-    from ai4papi.oai import dublin_core
+    from ai4_metadata.mapping.profiles import oaidc as dublin_core
 
     if not isinstance(metadata, dict) or "invalid metadata" in metadata.get("tags", []):
         raise ValueError("PAPI did not return valid catalog metadata")

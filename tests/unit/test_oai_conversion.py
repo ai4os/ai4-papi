@@ -58,8 +58,53 @@ class ConversionTests(unittest.TestCase):
         self.assertIn("xmlns:dc=", xml)
         self.assertIn("xmlns:xsi=", xml)
 
+    def test_conversion_uses_registered_profile_for_proposed_v3(self):
+        from ai4_metadata.mapping import registry
+        from ai4_metadata.mapping.profiles import base, oaidc
+
+        profile = registry.get_profile("oai_dc")
+        self.assertIs(profile, oaidc.PROFILE)
+        self.assertIsInstance(profile, base.Profile)
+        self.metadata["metadata_version"] = "3.0.0"
+        self.metadata["links"]["zenodo_doi"] = "https://doi.org/10.5281/zenodo.123"
+        self.metadata["tags"] = ["repeat"]
+        self.metadata["tasks"] = ["repeat"]
+        self.metadata["categories"] = ["repeat"]
+        original = deepcopy(self.metadata)
+        identifier = "oai:ai4eosc.eu:tool:example"
+        with (
+            patch.object(profile, "to_jsonld", wraps=profile.to_jsonld) as map_fields,
+            patch.object(profile, "serialize", wraps=profile.serialize) as serialize,
+        ):
+            prepared, xml = example.convert_metadata(self.metadata, identifier)
+        map_fields.assert_called_once()
+        serialize.assert_called_once()
+        self.assertIs(map_fields.call_args.args[0], prepared)
+        self.assertEqual(prepared["identifier"], identifier)
+        self.assertEqual(self.metadata, original)
+        root = validated_xml(xml.encode("utf-8"))
+        ns = {"dc": "http://purl.org/dc/elements/1.1/"}
+        self.assertEqual(
+            [e.text for e in root.findall("dc:identifier", ns)],
+            [identifier, self.metadata["links"]["zenodo_doi"]],
+        )
+        self.assertEqual(
+            [e.text for e in root.findall("dc:subject", ns)], ["repeat"] * 3
+        )
+        self.assertIn("&lt;perros&gt; &amp; 日本語", xml)
+
+    def test_identical_descriptions_are_deduplicated(self):
+        self.metadata["description"] = self.metadata["summary"]
+        _, xml = example.convert_metadata(self.metadata)
+        root = validated_xml(xml.encode("utf-8"))
+        ns = {"dc": "http://purl.org/dc/elements/1.1/"}
+        self.assertEqual(
+            [e.text for e in root.findall("dc:description", ns)],
+            [self.metadata["summary"]],
+        )
+
     def test_artifacts_are_the_mapper_input_and_output(self):
-        from ai4papi.oai import dublin_core
+        from ai4_metadata.mapping.profiles import oaidc as dublin_core
 
         with (
             tempfile.TemporaryDirectory() as directory,

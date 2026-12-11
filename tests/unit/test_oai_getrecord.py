@@ -349,7 +349,10 @@ class GetRecordTests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_converter_output_is_retryable(self):
         for xml in ("<broken", "<wrong-root/>"):
             with (
-                patch("ai4papi.oai.dublin_core.generate_mapping", return_value=xml),
+                patch(
+                    "ai4_metadata.mapping.profiles.oaidc.generate_mapping",
+                    return_value=xml,
+                ),
                 self.assertLogs(level="ERROR"),
             ):
                 response = await self.client.get("/oai", params=self.params)

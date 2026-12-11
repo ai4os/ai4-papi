@@ -26,7 +26,6 @@ import configparser
 import json
 import re
 from typing import Annotated
-import warnings
 import yaml
 
 import ai4_metadata
@@ -50,20 +49,20 @@ security = HTTPBearer()
 # Jenkins token is mandatory in production
 JENKINS_TOKEN = papiconf.load_env("JENKINS_TOKEN")
 
-# Check conversions supported in ai4-metadata
-supported_profiles = registry.list_profiles()
-supported_accepts = []
-for p in supported_profiles:
-    supported_accepts += [f.value for f in registry.get_profile(p).output_formats]
-
-# Define mapping from accept-types to ai4-metadata values
+# REST intentionally exposes JSON-LD and Turtle only. XML-only profiles remain
+# available to /oai without advertising unusable REST query parameter values.
 fmt_map = {
     "application/ld+json": "jsonld",
     "text/turtle": "ttl",
 }
-for f in supported_accepts:
-    if f not in fmt_map.values():
-        warnings.warn(f"Supported format {f} has no defined mapping.")
+supported_profiles = [
+    name
+    for name in registry.list_profiles()
+    if any(
+        fmt.value in fmt_map.values()
+        for fmt in registry.get_profile(name).output_formats
+    )
+]
 
 
 class Catalog:
@@ -252,7 +251,7 @@ class Catalog:
                 if fmt == "jsonld":
                     return json.loads(mapped)
                 else:
-                    return PlainTextResponse(str(mapped))
+                    return PlainTextResponse(str(mapped), media_type=accept)
             except Exception as e:
                 status = (
                     415
