@@ -52,7 +52,9 @@ cat ./papi-oai-conversion/dogs-breed-detector.json
 cat ./papi-oai-conversion/dogs-breed-detector.oai_dc.xml
 ```
 
-Use `--output-dir /another/directory` to choose a different output directory.
+Use `--output-dir ./another/directory` to choose a directory within the current
+working directory. Paths that resolve outside it (including symbolic links)
+are rejected. Output files must not be symbolic links.
 Without this option, the script creates a private, unique temporary directory
 and prints the artifact paths. The files remain available after the script exits.
 Both artifacts are written only after retrieval, conversion and serialization

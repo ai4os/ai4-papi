@@ -76,3 +76,36 @@ def test_oai_openapi_operations_have_unique_ids():
     assert len(ids) == len(set(ids))
     assert schema["paths"]["/oai"]["get"]["operationId"] == "oai_harvest_get"
     assert schema["paths"]["/oai"]["post"]["operationId"] == "oai_harvest_post"
+
+
+def test_conversion_rejects_output_paths_outside_working_directory(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "work"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(root)
+    (root / "escape").symlink_to(outside, target_is_directory=True)
+    for path in (Path("../outside"), outside, Path("escape")):
+        with pytest.raises(ValueError, match="within the current working directory"):
+            oai_convert_module._output_directory(path)
+    assert list(outside.iterdir()) == []
+
+
+def test_conversion_does_not_follow_output_file_symlinks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "keep.txt"
+    target.write_text("keep")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / f"{oai_convert_module.MODULE}.json").symlink_to(target)
+    with (
+        patch(
+            "ai4papi.routers.v1.catalog.modules.Modules.get_metadata",
+            return_value={"title": "Example"},
+        ),
+        pytest.raises(OSError),
+    ):
+        oai_convert_module.run(Path("output"))
+    assert target.read_text() == "keep"
