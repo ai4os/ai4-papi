@@ -7,18 +7,17 @@ Notes:
  is a Nomad "job" (not a Nomad "deployment"!)
 """
 
-from datetime import datetime
 import math
 import re
+from datetime import datetime
 from string import Template
-import urllib3
 
-
-from cachetools import cached, TTLCache
-from fastapi import HTTPException
 import nomad
-from nomad.api import exceptions
 import requests
+import urllib3
+from cachetools import TTLCache, cached
+from fastapi import HTTPException
+from nomad.api import exceptions
 
 import ai4papi.conf as papiconf
 
@@ -394,7 +393,7 @@ def _hcl_contexts(text: str) -> list[str]:
         elif m := _HEREDOC_START.match(text, i):
             marker = m.group(1)
             body_start = m.end()
-            end = re.compile(rf"^[ \t]*{re.escape(marker)}[ \t]*$", re.M)
+            end = re.compile(rf"^[ \t]*{re.escape(marker)}[ \t]*$", re.MULTILINE)
             m_end = end.search(text, body_start)
             j = n if m_end is None else m_end.start()
             ctx[body_start:j] = [_HEREDOC] * (j - body_start)

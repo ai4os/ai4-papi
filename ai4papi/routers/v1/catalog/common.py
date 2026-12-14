@@ -25,23 +25,22 @@ This means you cannot name your modules like those names (eg. tags, detail, etc)
 import configparser
 import json
 import re
-from typing import Annotated
 import warnings
-import yaml
+from typing import Annotated
 
 import ai4_metadata
 import ai4_metadata.exceptions
+import requests
+import yaml
 from ai4_metadata.mapping import registry
 from ai4_metadata.mapping.profiles import base as profiles_base
-from cachetools import cached, TTLCache
+from cachetools import TTLCache, cached
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.security import HTTPBearer
-import requests
 
-from ai4papi import schemas, utils
 import ai4papi.conf as papiconf
-
+from ai4papi import schemas, utils
 
 session = requests.Session()
 
