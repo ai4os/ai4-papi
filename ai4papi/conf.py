@@ -123,6 +123,7 @@ tools_nomad2id = {
     "devenv": "ai4os-dev-env",
     "fedserver-simulation": "arena-simulation-fedllm",
     "fedserver-llm": "arena-fl-server-llm",
+    "scilifelab": "ai4os-scilifelab",
 }
 for tool in TOOLS.keys():
     if tool not in tools_nomad2id.values():

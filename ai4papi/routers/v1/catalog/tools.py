@@ -88,7 +88,7 @@ class ToolsCatalog(Catalog):
             conf["general"]["model_id"]["options"] = models
             conf["general"]["model_id"]["value"] = models[0]
 
-        if item_name in ["ai4os-dev-env", "ai4os-ai4life-loader"]:
+        if item_name in ["ai4os-dev-env", "ai4os-ai4life-loader", "ai4os-scilifelab"]:
             # Fill with available GPU models in the cluster
             models = nomad_utils.get_gpu_models(vo)
             if models:
