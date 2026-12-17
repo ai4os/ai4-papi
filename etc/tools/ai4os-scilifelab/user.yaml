@@ -1,0 +1,73 @@
+---
+# User customizable configuration to make a deployment in Nomad.
+# Additional non-customizable values are hardcoded in `nomad.hcl`.
+
+# All conf parameters follow the same structure:
+# varname:
+#  name: name of the parameter to be displayed to end user (mandatory)
+#  value: (default) value of the parameter (mandatory)
+#  options: restricted set of values that the parameter can take (optional)
+#  description: some comments on the parameter to be displayed to the end user (optional)
+
+# This tool deploys single-container apps from the SciLifeLab Serve catalog
+# (https://serve.scilifelab.se/apps/). Each app ships its own UI, so we just expose
+# the port provided in the app metadata.
+
+general:
+  title:
+    name: Deployment title
+    value: ''
+    description: Provide short title for this deployment (less than 45 characters). Useful when you have lots of different active deployments.
+
+  desc:
+    name: Deployment description
+    value: ''
+    description: Provide some additional extended information about this deployment.
+
+  docker_image:
+    name: Docker image
+    value: ''
+    description: Docker image of the app to deploy (without the tag).
+
+  docker_tag:
+    name: Docker tag
+    value: 'latest'
+    description: Docker tag of the app to deploy.
+
+  docker_port:
+    name: Docker port
+    value: 8000
+    range: [1, 65535]
+    description: Port where the app serves its UI inside the container.
+
+  docker_command:
+    name: Docker command
+    value: ''
+    description: (Optional) Override the launch command of the Docker image. Leave empty to use the command preconfigured in the image.
+
+hardware:
+  cpu_num:
+    name: Number of CPUs
+    value: 4
+    range: [1, 10]
+
+  gpu_num:
+    name: Number of GPUs
+    value: 0
+    range: [0, 1]
+
+  gpu_type:
+    name: GPU model
+    value: ''
+    options: ['']
+    description: Fill this field only if you have a *hard* requirement for a given kind of GPU model.
+
+  ram:
+    name: RAM memory (in MB)
+    value: 8000
+    range: [2000, 40000]
+
+  disk:
+    name: Disk memory (in MB)
+    value: 10000
+    range: [1000, 50000]

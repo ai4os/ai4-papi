@@ -4,6 +4,7 @@ import os
 import json
 import re
 import secrets
+import shlex
 import types
 import uuid
 
@@ -172,7 +173,7 @@ def get_deployment(
                 k for k in job["active_endpoints"] if k not in ignore
             ]
 
-    if tool_id == "ai4os-ai4life-loader":
+    if tool_id in ["ai4os-ai4life-loader", "ai4os-scilifelab"]:
         job["main_endpoint"] = "ui"  # instead of deepaas
 
     if tool_id == "ai4os-nvflare":
@@ -892,6 +893,80 @@ def create_deployment(
 
         tasks = nomad_conf["TaskGroups"][0]["Tasks"]
         usertask = [t for t in tasks if t["Name"] == "main"][0]
+
+        # Modify the GPU section
+        if user_conf["hardware"]["gpu_num"] <= 0:
+            # Delete GPU section in CPU deployments
+            usertask["Resources"]["Devices"] = None
+        elif not user_conf["hardware"]["gpu_type"]:
+            # If gpu_type not provided, remove constraint to GPU model
+            if not user_conf["hardware"]["gpu_type"]:
+                usertask["Resources"]["Devices"][0]["Constraints"] = None
+
+    # Deploy SciLifeLab app
+    elif tool_name == "ai4os-scilifelab":
+        # Check user-provided Docker image and port
+        if not user_conf["general"]["docker_image"]:
+            raise HTTPException(
+                status_code=400,
+                detail="You must provide a Docker image to deploy.",
+            )
+        docker_port = user_conf["general"]["docker_port"]
+        if (
+            not isinstance(docker_port, int)
+            or isinstance(docker_port, bool)
+            or not (1 <= docker_port <= 65535)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="The Docker port must be an integer between 1 and 65535.",
+            )
+
+        # Replace the Nomad job template
+        nomad_conf_str = nomad_template.safe_substitute(
+            {
+                "JOB_UUID": job_uuid,
+                "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
+                "PRIORITY": priority,
+                "OWNER": auth_info["id"],
+                "OWNER_NAME": auth_info["name"],
+                "OWNER_EMAIL": auth_info["email"],
+                "TITLE": user_conf["general"]["title"][:45],
+                "DESCRIPTION": user_conf["general"]["desc"][:1000],
+                "BASE_DOMAIN": base_domain,
+                "HOSTNAME": job_uuid,
+                "DOCKER_IMAGE": user_conf["general"]["docker_image"],
+                "DOCKER_TAG": user_conf["general"]["docker_tag"],
+                "DOCKER_PORT": docker_port,
+                "CPU_NUM": user_conf["hardware"]["cpu_num"],
+                "RAM": user_conf["hardware"]["ram"],
+                "DISK": user_conf["hardware"]["disk"],
+                "SHARED_MEMORY": user_conf["hardware"]["ram"] * 10**6 * 0.5,
+                # Limit at 50% of RAM memory, in bytes
+                "GPU_NUM": user_conf["hardware"]["gpu_num"],
+                "GPU_MODELNAME": user_conf["hardware"]["gpu_type"],
+            }
+        )
+
+        # Convert template to Nomad conf
+        nomad_conf = nomad_utils.load_job_conf(nomad_conf_str)
+
+        tasks = nomad_conf["TaskGroups"][0]["Tasks"]
+        usertask = [t for t in tasks if t["Name"] == "main"][0]
+
+        # Override the image launch command, if the user provided one
+        # (otherwise the command preconfigured in the Docker image is used)
+        docker_command = user_conf["general"]["docker_command"].strip()
+        if docker_command:
+            try:
+                cmd = shlex.split(docker_command)
+            except ValueError:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The Docker command could not be parsed.",
+                )
+            usertask["Config"]["command"] = cmd[0]
+            usertask["Config"]["args"] = cmd[1:]
 
         # Modify the GPU section
         if user_conf["hardware"]["gpu_num"] <= 0:
