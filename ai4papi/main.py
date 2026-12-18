@@ -14,6 +14,10 @@ from fastapi_utils.tasks import repeat_every
 from ai4papi import energy as energy_accounting
 from ai4papi.conf import MAIN_CONF, paths, papi_branch, papi_commit
 from ai4papi.routers import v1
+from ai4papi.routers.v1.llm.mcp_self import (
+    refresh_registry_catalog,
+    registry_catalog,
+)
 from ai4papi.routers.v1.stats.deployments import get_cluster_stats_bg
 
 
@@ -50,6 +54,7 @@ async def lifespan(app: fastapi.FastAPI):
     # on startup
     await get_cluster_stats_thread()
     await energy_accounting_thread()
+    await refresh_mcp_registry_catalog_thread()
     yield
     # on shutdown
     # (nothing to do)
@@ -166,6 +171,22 @@ def energy_accounting_thread():
         energy_accounting.run_sweep()
     except Exception:
         logging.exception("Error in background task energy_accounting")
+
+
+def _log_mcp_registry_refresh_error(exc: Exception) -> None:
+    logging.error(
+        "Error refreshing MCP Registry catalog: %s",
+        exc,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+
+
+# Load MCPs from Official MCP Registry
+@repeat_every(seconds=5 * 60, on_exception=_log_mcp_registry_refresh_error)
+def refresh_mcp_registry_catalog_thread():
+    """Refresh the MCP catalog in the background."""
+    if registry_catalog.needs_refresh(max_age_seconds=6 * 60 * 60):
+        refresh_registry_catalog()
 
 
 if __name__ == "__main__":
