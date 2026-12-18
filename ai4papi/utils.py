@@ -5,9 +5,11 @@ Miscellaneous utils
 import csv
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 import os
 import re
+import subprocess
 
 from cachetools import cached, TTLCache, LRUCache
 from fastapi import HTTPException
@@ -23,16 +25,87 @@ session = requests.Session()
 github_token = os.environ.get("GITHUB_TOKEN", None)
 
 
+def rclone_obscure(password: str) -> str:
+    """
+    Obscure a password with `rclone obscure`.
+
+    The password is passed as a separate argument (never through a shell), and `--`
+    makes sure passwords starting with `-` are not interpreted as rclone flags.
+    """
+    if not isinstance(password, str):
+        raise HTTPException(status_code=400, detail="The password must be a string.")
+    result = subprocess.run(
+        ["rclone", "obscure", "--", password],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    if result.returncode != 0:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to process the storage credentials.",
+        )
+    return result.stdout.strip()
+
+
+def _check_value_type(group: str, key: str, value, ref):
+    """
+    Check that a user submitted value has the same type as the reference (default)
+    value of that parameter. Returns the (possibly normalized) value.
+    """
+
+    def invalid(expected):
+        raise HTTPException(
+            status_code=400,
+            detail=f"The parameter `{group}.{key}` should be of type {expected}.",
+        )
+
+    if isinstance(ref, bool):
+        if not isinstance(value, bool):
+            invalid("bool")
+    elif isinstance(ref, (int, float)):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            invalid("number")
+        # Normalize integral floats (eg. `4.0`) for integer parameters
+        if isinstance(ref, int) and isinstance(value, float) and value.is_integer():
+            value = int(value)
+        # Hardware resources are always integers
+        if group == "hardware" and not isinstance(value, int):
+            invalid("integer")
+    elif isinstance(ref, str):
+        if not isinstance(value, str):
+            invalid("string")
+    elif isinstance(ref, list):
+        if not isinstance(value, list):
+            invalid("list")
+    elif isinstance(ref, dict):
+        if not isinstance(value, dict):
+            invalid("dict")
+    return value
+
+
 def update_values_conf(submitted, reference):
     """
     Update the reference YAML values configuration with a user submitted ones.
-    We also check that the submitted conf has the appropriate keys.
+    We also check that the submitted conf has the appropriate keys, and that values
+    have the same type as the reference (default) values.
     """
+    if not isinstance(submitted, dict):
+        raise HTTPException(status_code=400, detail="The conf should be a dict.")
+
     for k in submitted.keys():
         # Check level 1 keys
         if k not in reference.keys():
             raise HTTPException(
                 status_code=400, detail=f"The key `{k}` in not a valid parameter."
+            )
+        if not isinstance(submitted[k], dict):
+            raise HTTPException(
+                status_code=400, detail=f"The key `{k}` should contain a dict."
             )
 
         # Check level 2 keys
@@ -44,8 +117,9 @@ def update_values_conf(submitted, reference):
                 status_code=400, detail=f"The keys `{subs}` are not a valid parameters."
             )
 
-        # Update with user values
-        reference[k].update(submitted[k])
+        # Check value types and update with user values
+        for k2, v in submitted[k].items():
+            reference[k][k2] = _check_value_type(k, k2, v, reference[k][k2])
 
     return reference
 
@@ -70,6 +144,16 @@ def validate_conf(conf):
     datasets = conf.get("storage", {}).get("datasets")
     if datasets:
         for d in datasets:
+            if not (
+                isinstance(d, dict)
+                and isinstance(d.get("doi"), str)
+                and "force_pull" in d
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail='Each dataset should be a dict with "doi" and "force_pull".',
+                )
+
             # Validate DOI and URL
             # ref: https://stackoverflow.com/a/48524047/18471590
             doi_pattern = r"^10.\d{4,9}/[-._;()/:A-Z0-9]+$"

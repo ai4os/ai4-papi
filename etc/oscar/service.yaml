@@ -1,22 +1,26 @@
 ---
 # OSCAR service definition
+#
+# This file is loaded as YAML *data* (no text templating). The fields set to `null`
+# are filled by PAPI in `make_service_definition()`, so that user-provided values are
+# never parsed as YAML.
 
 log_level: CRITICAL
 alpine: False
-cluster_id: ${CLUSTER_ID}
-name: ${NAME}
-image: ${IMAGE}
-cpu: "${CPU}"  # has to be string
-memory: ${MEMORY}Mi
-vo: ${VO}
-allowed_users: ${ALLOWED_USERS}
-environment: ${ENV_VARS}
+cluster_id: null
+name: null
+image: null
+cpu: null  # has to be string
+memory: null  # eg. "3000Mi"
+vo: null
+allowed_users: null
+environment: null
 input:
   - storage_provider: minio.default
-    path: ${NAME}/inputs
+    path: null  # <name>/inputs
 output:
   - storage_provider: minio.default
-    path: ${NAME}/outputs
+    path: null  # <name>/outputs
 script: |-
   echo "[*] Using DEEPaaS version $(deepaas-run --version)"
   echo "[*] Using Python version $(python3 --version)"
