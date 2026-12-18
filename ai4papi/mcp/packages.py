@@ -132,7 +132,7 @@ def get_registry_deployment_type(
 
     package = select_npm_mcp_package(registry_server)
 
-    # Validate that its command, arguments and environment 
+    # Validate that its command, arguments and environment
     # can actually be built.
     build_npm_mcp_command(package)
     return "self_deployed"
