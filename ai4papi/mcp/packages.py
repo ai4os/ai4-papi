@@ -97,6 +97,25 @@ def _resolve_registry_arguments(
 
     return resolved
 
+
+def _is_registry_server_supported(registry_server: dict[str, Any]) -> bool:
+    """Return whether a Registry MCP supports remote or self deployment."""
+
+    if registry_server.get("remotes"):
+        try:
+            select_remote_endpoint(registry_server)
+            return True
+        except MCPRegistryError:
+            pass
+
+    try:
+        package = select_npm_mcp_package(registry_server)
+        build_npm_mcp_command(package)
+        return True
+    except MCPPackageNotDeployableError:
+        return False
+
+
 def get_registry_deployment_type(
     registry_server: dict[str, Any],
 ) -> Literal["remote", "self_deployed"]:
