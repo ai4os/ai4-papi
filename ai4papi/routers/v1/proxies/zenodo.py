@@ -37,6 +37,28 @@ if zenodo_token:
     }
 
 
+# Routes of the Zenodo API that can be proxied (full match)
+ALLOWED_ROUTES = [
+    r"communities(/[^/]+)*",
+    r"records/[0-9]+(/[^/]+)*",
+]
+
+
+def is_allowed_route(api_route: str) -> bool:
+    """
+    Check that a Zenodo API route is allowed.
+
+    Routes must fully match one of `ALLOWED_ROUTES`, and cannot contain empty, `.` or
+    `..` segments (that would be normalized when sending the request, allowing to
+    escape the allowlist) nor characters that could change how the URL is parsed.
+    """
+    if not isinstance(api_route, str) or re.search(r"[%\\?#\x00-\x1f\x7f]", api_route):
+        return False
+    if any(seg in ("", ".", "..") for seg in api_route.split("/")):
+        return False
+    return any(re.fullmatch(pattern, api_route) for pattern in ALLOWED_ROUTES)
+
+
 @cached(cache=TTLCache(maxsize=1024, ttl=6 * 60 * 60))
 def _zenodo_proxy(
     api_route: str,
@@ -56,22 +78,11 @@ def _zenodo_proxy(
       ```
     """
     # To avoid security issues, only allow a subset of Zenodo API (to avoid users
-    # using *our* Zenodo token to update any record)
-    allowed_routes = [
-        "^communities",
-        "^communities/[a-zA-Z0-9-]+/records*$",
-        "^records/[0-9]+",
-        "^records/[0-9]+/versions*$",
-    ]
-    allowed = False
-    for i in allowed_routes:
-        if re.match(i, api_route):
-            allowed = True
-            break
-    if not allowed:
+    # using *our* Zenodo token to access or update other resources)
+    if not is_allowed_route(api_route):
         raise HTTPException(
             status_code=400,
-            detail=f"Zenodo API route not allowed. Allowed routes: {allowed_routes}",
+            detail=f"Zenodo API route not allowed. Allowed routes: {ALLOWED_ROUTES}",
         )
 
     # Make the call

@@ -43,7 +43,8 @@ dependencies = [
     "pydantic>=2.5.2,<3.0",
     # >= 2.5.2 is needed for OSCAR's pydantic model ("_name" private arg)
     "natsort>=8.1.0,<9.0",
-    "ai4_metadata>=2.4,<3.0",
+    # "ai4_metadata>=2.4,<3.0",  #TODO: revert when stable is released
+    "ai4_metadata==2.5.0rc1",
     "harborapi>=0.26.2,<1.0",
     "pre-commit>=4.0.1,<=5.0",
     "openai>=2.54.0,<3.0",

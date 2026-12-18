@@ -57,7 +57,7 @@ for tool_name in tools_list:
     # Get tool metadata in different formats
     module_meta = Tools.get_metadata(
         item_name=tool_name,
-        profile="mldcatap",
+        profile="mldcat-ap",
         request=Request(
             scope={
                 "type": "http",
@@ -67,6 +67,34 @@ for tool_name in tools_list:
     )
     assert isinstance(module_meta, dict)
     assert "@context" in module_meta.keys()
+
+    # Get tool metadata in FAIR4ML profile (JSON-LD)
+    module_meta = Tools.get_metadata(
+        item_name=tool_name,
+        profile="fair4ml",
+        request=Request(
+            scope={
+                "type": "http",
+                "headers": [(b"accept", b"application/ld+json")],
+            }
+        ),
+    )
+    assert isinstance(module_meta, dict)
+    assert "@context" in module_meta.keys()
+
+    # Get tool metadata in FAIR4ML profile (Turtle)
+    module_meta = Tools.get_metadata(
+        item_name=tool_name,
+        profile="fair4ml",
+        request=Request(
+            scope={
+                "type": "http",
+                "headers": [(b"accept", b"text/turtle")],
+            }
+        ),
+    )
+    assert isinstance(module_meta.body, bytes)
+    assert module_meta.body
 
 # Refresh PAPI catalog
 common.JENKINS_TOKEN = "1234"

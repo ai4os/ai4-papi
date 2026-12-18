@@ -1,7 +1,6 @@
 from copy import deepcopy
 import datetime
 import os
-import subprocess
 import types
 import uuid
 
@@ -277,7 +276,8 @@ async def create_deployment(
         )
 
     # Replace the Nomad job template
-    nomad_conf_str = nomad_template.safe_substitute(
+    nomad_conf_str = nomad_utils.render_job(
+        nomad_template,
         {
             "JOB_UUID": job_uuid,
             "NAMESPACE": papiconf.MAIN_CONF["nomad"]["namespaces"][vo],
@@ -316,7 +316,7 @@ async def create_deployment(
             "MAILING_TOKEN": os.getenv("MAILING_TOKEN", default=""),
             "PROJECT_NAME": papiconf.MAIN_CONF["nomad"]["namespaces"][vo].upper(),
             "TODAY": str(datetime.date.today()),
-        }
+        },
     )
 
     # Convert template to Nomad conf
@@ -389,13 +389,9 @@ async def create_deployment(
         exclude_tasks = ["storage_mount", "storage_cleanup", "dataset_download"]
     else:
         # Obscure rclone password on behalf of user
-        obscured = subprocess.run(
-            [f"rclone obscure {user_conf['storage']['rclone_password']}"],
-            shell=True,
-            capture_output=True,
-            text=True,
+        usertask["Env"]["RCLONE_CONFIG_RSHARE_PASS"] = utils.rclone_obscure(
+            user_conf["storage"]["rclone_password"]
         )
-        usertask["Env"]["RCLONE_CONFIG_RSHARE_PASS"] = obscured.stdout.strip()
 
         # If datasets provided, replicate 'dataset_download' task as many times as needed
         if user_conf["storage"]["datasets"]:
