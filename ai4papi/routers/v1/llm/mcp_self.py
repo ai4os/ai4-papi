@@ -16,12 +16,8 @@ def get_registry_catalog() -> MCPRegistryCatalog:
     return registry_catalog
 
 
-def get_registry_client() -> MCPRegistryClient:
-    return MCPRegistryClient()
-
-
 def refresh_registry_catalog() -> None:
-    registry_catalog.refresh(get_registry_client())
+    registry_catalog.refresh(MCPRegistryClient())
 
 
 @router.get("")

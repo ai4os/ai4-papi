@@ -193,6 +193,14 @@ class LiteLLMClient:
 
         return allowed_assets, allowed_asset_groups
 
+    def list_public_accessible_mcp_servers(self) -> list[dict[str, Any]]:
+        """Return MCP servers publicly available without an owner."""
+        return [
+            mcp
+            for mcp in self.list_mcp_servers()
+            if "owner" not in mcp.get("mcp_info", {})
+        ]
+
     def list_user_accessible_mcp_servers(
         self,
         user_id: str,
@@ -252,6 +260,8 @@ class LiteLLMClient:
             dict[str, Any]: The created MCP server information.
         """
         server_name = build_litellm_mcp_server_name(registry_server["name"])
+        registry_metadata = registry_server.get("registry_metadata") or {}
+        registry_status = registry_metadata.get("status")
         payload = {
             "server_name": server_name,
             "description": registry_server.get("description"),
@@ -262,9 +272,15 @@ class LiteLLMClient:
             "mcp_info": {
                 # owner is the Keycloak subject (sub), used by PAPI for authorization.
                 "owner": owner,
+                "server_name": server_name,
+                "title": registry_server.get("title") or registry_server["name"],
+                "description": registry_server.get("description"),
                 "source": "official-mcp-registry",
                 "registry_name": registry_server["name"],
                 "registry_version": registry_server["version"],
+                "registry_status": (
+                    registry_status if isinstance(registry_status, str) else None
+                ),
                 "deployment_type": "remote",
                 "nomad_job_id": None,
             },
@@ -292,6 +308,19 @@ class LiteLLMClient:
         """Return all MCP servers visible to PAPI's LiteLLM admin key."""
         response = self.session.get(
             f"{self.base_url}/v1/mcp/server",
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def list_mcp_server_health(
+        self,
+        server_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """Return health status for the requested MCP server IDs."""
+        response = self.session.get(
+            f"{self.base_url}/v1/mcp/server/health",
+            params=[("server_ids", server_id) for server_id in server_ids],
             timeout=self.timeout,
         )
         response.raise_for_status()

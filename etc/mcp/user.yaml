@@ -4,6 +4,17 @@
 # Keep the same declarative structure used by catalog modules and tools:
 # `value` supplies the default and `range` is enforced before submitting Nomad.
 
+general:
+  title:
+    name: Display title
+    value: ""
+    description: Optional title shown to users instead of the Registry title.
+
+  mcp_id:
+    name: MCP Registry ID
+    value: ""
+    description: Identifier of the MCP server in the Official MCP Registry.
+
 hardware:
   cpu_num:
     name: Number of CPUs

@@ -13,15 +13,95 @@ lifecycle tasks register and deregister each deployment in LiteLLM.
 All PAPI-created MCPs are private. Each Keycloak user has one stable LiteLLM access
 group containing all their MCP servers and keys.
 
-The integration provides three authenticated operations:
+The integration separates the Registry catalogue, public platform MCPs and
+user-specific MCP operations:
 
 | Method | Endpoint | Operation |
 |---|---|---|
-| `POST` | `/v1/llm/mcp` | Register a remote MCP or create a Nomad deployment |
-| `GET` | `/v1/llm/mcp` | List every MCP accessible to the user |
-| `DELETE` | `/v1/llm/mcp/{server_id}` | Delete an MCP owned by the user |
+| `GET` | `/v1/llm/mcp/self` | Search and list supported MCP servers from the Registry |
+| `GET` | `/v1/llm/mcp/platform` | List public MCP servers from LiteLLM |
+| `GET` | `/v1/llm/mcp/user/config?vo={vo}` | Return the general and hardware configurations |
+| `GET` | `/v1/llm/mcp/user` | List MCP servers accessible to the authenticated user |
+| `POST` | `/v1/llm/mcp/user` | Register a remote MCP or create a Nomad deployment (authenticated) |
+| `DELETE` | `/v1/llm/mcp/user/{server_id}` | Delete an MCP owned by the authenticated user |
 
-Every endpoint receives a Keycloak OIDC token through
+The configuration endpoint returns the declarative MCP form defaults and hardware
+ranges for the requested VO, using the same `general` and `hardware` structure as
+other catalog configuration endpoints.
+
+All three list endpoints return the same item shape. `id` identifies the item in
+the current list: a Registry name for `/self`, and LiteLLM's `server_id` for
+`/user` and `/platform`. `name` is the technical Registry name when available;
+`title` is the display label. Registry identity and deployment identity are kept
+separate under `source` and `deployment`.
+
+The Registry listing serves an in-memory cache of PAPI-supported MCPs, including
+only each server's latest version. The original Registry lifecycle status is
+preserved in `source.status`; `litellm.status` is `null` because the Registry
+catalog entry is not an active LiteLLM registration.
+The cache refreshes in the background every six hours; if a refresh fails, the
+last successful snapshot remains available. On a cold start, the endpoint
+responds with `503` and `Retry-After: 60` until the initial snapshot is ready.
+
+The endpoint accepts `limit` (1-100, default 30), `search` and `cursor` query
+parameters. `search` matches a substring of the server name, case-insensitively;
+non-empty terms must contain at least three characters after trimming whitespace.
+Search is applied to the cached list before pagination, so `totalCount` reflects
+the number of matches. Follow the returned `metadata.nextCursor` to retrieve
+another page, passing the same `search` term; cursors are offsets into the
+filtered cached list and should be passed through unchanged. The response includes
+`servers` and `metadata` (`count`, `nextCursor`, `totalCount` and `cachedAt`).
+Each item in `servers` contains the common MCP list fields described below.
+For Registry entries, `litellm.status` is `null` because there is no LiteLLM
+registration to health-check; `source.status` carries the Registry lifecycle
+status.
+
+The common item shape is:
+
+```json
+{
+  "id": "litellm-server-id",
+  "name": "com.example/weather",
+  "title": "Weather MCP",
+  "description": "Weather tools",
+  "version": "1.2.0",
+  "litellm": {
+    "status": "healthy"
+  },
+  "source": {
+    "type": "registry",
+    "id": "com.example/weather",
+    "status": "active",
+    "url": null
+  },
+  "deployment": {
+    "type": "remote",
+    "id": null,
+    "status": null,
+    "healthy": null
+  },
+  "created_at": "2026-12-01T10:00:00Z"
+}
+```
+
+`source.type` is `registry` when a Registry entry is known, otherwise `unknown`.
+`source.id` and `source.status` identify that source; `source.url` is the Registry
+website URL when available. `litellm.status` is the health returned by LiteLLM.
+`deployment.type` is `remote` or `self_deployed`; `deployment.id` is the Nomad job
+ID for self-deployed items. Its `status` and `healthy` fields describe Nomad.
+Fields without a value are `null`. `created_at` is the registration timestamp
+when LiteLLM provides one.
+
+For backwards compatibility, the create endpoint's response remains separate
+from this list-item contract. Clients migrating from the previous list fields
+should use `source.id` instead of `mcp_name`, `created_at` instead of
+`submit_time`, `deployment.type` instead of `deployment_type`, and
+`litellm.status` instead of the former top-level `status`.
+
+The `GET /v1/llm/mcp/platform` endpoint returns only LiteLLM servers whose
+`allow_all_keys` field is `true`.
+
+Platform create and delete operations receive a Keycloak OIDC token through
 `Authorization: Bearer <token>`. PAPI uses the token's `sub` claim as the stable
 owner identifier in LiteLLM and Nomad.
 
@@ -473,44 +553,48 @@ that may have been configured directly in LiteLLM:
 - named MCP groups granted through `object_permission.mcp_access_groups`;
 - unified access groups referenced by `access_group_ids` on a key or team.
 
-This allows `GET /v1/llm/mcp` to also return MCPs shared by an administrator or
-inherited from a team. Visibility does not imply ownership: only the user whose
-identifier is stored in `mcp_info.owner` may delete the server through PAPI.
+This allows `GET /v1/llm/mcp/platform` to also return MCPs shared by an
+administrator or inherited from a team. Visibility does not imply ownership:
+only the user whose identifier is stored in `mcp_info.owner` may delete the
+server through PAPI.
 
 ## Endpoints
 
 ### Create or deploy an MCP
 
 ```http
-POST /v1/llm/mcp
+POST /v1/llm/mcp/user?vo=vo.ai4eosc.eu
 Authorization: Bearer <OIDC token>
 Content-Type: application/json
 ```
 
-Request body:
+The request body is a partial MCP configuration. It is merged with the defaults in
+`etc/mcp/user.yaml`; unknown keys are rejected and self-deployed resource values are
+checked against the VO's allowed ranges before Nomad receives a job:
 
 ```json
 {
-  "name": "exact.name/in-the-registry",
-  "vo": "vo.ai4eosc.eu",
-  "conf": {
-    "hardware": {
-      "cpu_num": 2,
-      "ram": 2048,
-      "disk": 4096
-    }
+  "general": {
+    "title": "Weather MCP",
+    "mcp_id": "exact.name/in-the-registry"
+  },
+  "hardware": {
+    "cpu_num": 2,
+    "ram": 2048,
+    "disk": 4096
   }
 }
 ```
 
-| Field | Required | Purpose |
+| Configuration field | Required | Purpose |
 |---|---|---|
-| `name` | Yes | Exact server name in the official Registry |
-| `vo` | Only relevant to self-deployed MCPs | Deployment VO; defaults to `MCP_NOMAD_DEFAULT_VO` when omitted |
-| `conf` | No | Partial resource configuration; only used for self-deployed MCPs |
+| `general.mcp_id` | Yes | Exact server name in the official Registry |
+| `general.title` | No | Custom title stored in the Nomad job; defaults to the Registry title |
+| `hardware` | No | CPU, RAM and disk values; only used for self-deployed MCPs |
 
-For a remote MCP, `vo` and `conf` are ignored. A successful remote response uses
-HTTP status `201` and has the following summarized form:
+The `vo` query parameter is required and is checked against the user's authorization
+when a Nomad deployment is needed. Hardware and title are ignored for remote MCPs.
+A successful remote response uses HTTP status `201` and has the following summarized form:
 
 ```json
 {
@@ -559,13 +643,15 @@ During that interval, LiteLLM is not yet aware of the job.
 Example:
 
 ```bash
-curl -sS -X POST "http://127.0.0.1:8080/v1/llm/mcp" \
+curl -sS -X POST "http://127.0.0.1:8080/v1/llm/mcp/user?vo=vo.ai4eosc.eu" \
   -H "Authorization: Bearer ${PAPI_TEST_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
-    "name": "exact.name/in-the-registry",
-    "vo": "vo.ai4eosc.eu",
-    "conf": {"hardware": {"cpu_num": 1, "ram": 1024, "disk": 2048}}
+    "general": {
+      "title": "My MCP",
+      "mcp_id": "exact.name/in-the-registry"
+    },
+    "hardware": {"cpu_num": 1, "ram": 1024, "disk": 2048}
   }' | jq
 ```
 
@@ -581,29 +667,23 @@ Common errors:
 ### List accessible MCPs
 
 ```http
-GET /v1/llm/mcp
+GET /v1/llm/mcp/platform
 Authorization: Bearer <OIDC token>
 ```
 
 Example:
 
 ```bash
-curl -sS "http://127.0.0.1:8080/v1/llm/mcp" \
+curl -sS "http://127.0.0.1:8080/v1/llm/mcp/platform" \
   -H "Authorization: Bearer ${PAPI_TEST_TOKEN}" | jq
 ```
 
-The response is a list. Each item contains:
-
-- `name` and `version`, taken from `mcp_info` when available;
-- `deployment_type`, normally `remote` or `self_deployed`;
-- `endpoint`, containing the transport and URL registered in LiteLLM;
-- `registration`, containing the LiteLLM record with secrets redacted;
-- `deployment`, containing the Nomad state for self-deployed MCPs, or `null` for
-  remote MCPs.
-
-LiteLLM is the catalog and initial source of visibility. PAPI does not enumerate
-all jobs in a namespace. It only queries Nomad for accessible MCPs whose `mcp_info`
-contains `deployment_type: self_deployed`, `nomad_job_id` and `nomad_namespace`.
+The response is a list of common MCP list items. For self-deployed MCPs,
+`deployment` contains the Nomad job ID, status and health; remote MCPs have
+`null` deployment-specific values. LiteLLM remains the catalog and initial source
+of visibility. PAPI does not enumerate all jobs in a namespace. It only queries
+Nomad for accessible MCPs whose `mcp_info` contains `deployment_type:
+self_deployed`, `nomad_job_id` and `nomad_namespace`.
 
 The enriched Nomad state contains:
 
@@ -642,7 +722,7 @@ references a job that no longer exists, PAPI returns `status: missing` and
 ### Delete an MCP
 
 ```http
-DELETE /v1/llm/mcp/{server_id}
+DELETE /v1/llm/mcp/user/{server_id}
 Authorization: Bearer <OIDC token>
 ```
 
@@ -653,7 +733,7 @@ Example:
 
 ```bash
 curl -i -X DELETE \
-  "http://127.0.0.1:8080/v1/llm/mcp/${MCP_SERVER_ID}" \
+  "http://127.0.0.1:8080/v1/llm/mcp/platform/${MCP_SERVER_ID}" \
   -H "Authorization: Bearer ${PAPI_TEST_TOKEN}"
 ```
 

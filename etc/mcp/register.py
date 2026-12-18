@@ -160,9 +160,13 @@ wait_for_local_mcp()
 
 mcp_info = {
     "owner": owner,
+    "server_name": server_name,
+    "title": os.environ["MCP_TITLE"],
+    "description": os.environ.get("MCP_DESCRIPTION") or None,
     "source": "official-mcp-registry",
     "registry_name": os.environ["MCP_REGISTRY_NAME"],
     "registry_version": os.environ["MCP_REGISTRY_VERSION"],
+    "registry_status": os.environ.get("MCP_REGISTRY_STATUS") or None,
     "deployment_type": "self_deployed",
     "nomad_job_id": job_id,
     "nomad_namespace": os.environ["NOMAD_NAMESPACE"],

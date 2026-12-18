@@ -56,6 +56,7 @@ class MCPNomadClient:
         litellm_url: str,
         litellm_api_key: str,
         resources: dict[str, int],
+        title: str | None = None,
         priority: int = 50,
     ) -> dict[str, Any]:
         """Submit an HTTP or stdio MCP job that manages its LiteLLM registration."""
@@ -89,6 +90,8 @@ class MCPNomadClient:
         job_id = f"mcp-{uuid.uuid4()}"
 
         server_name = build_litellm_mcp_server_name(registry_server["name"])
+        registry_metadata = registry_server.get("registry_metadata") or {}
+        registry_status = registry_metadata.get("status")
 
         raw_job = self.template.safe_substitute(
             {
@@ -110,7 +113,9 @@ class MCPNomadClient:
         job["Meta"].update(
             {
                 "owner": owner,
-                "title": registry_server.get("title") or registry_server["name"],
+                "title": (
+                    title or registry_server.get("title") or registry_server["name"]
+                ),
                 "description": registry_server.get("description") or "",
                 "registry_name": registry_server["name"],
                 "registry_version": registry_server["version"],
@@ -157,9 +162,15 @@ class MCPNomadClient:
                 **shared_litellm_environment,
                 "MCP_AUTHORIZATION_HEADER": basic_auth.authorization_header,
                 "MCP_SERVER_NAME": server_name,
+                "MCP_TITLE": (
+                    title or registry_server.get("title") or registry_server["name"]
+                ),
                 "MCP_DESCRIPTION": registry_server.get("description") or "",
                 "MCP_REGISTRY_NAME": registry_server["name"],
                 "MCP_REGISTRY_VERSION": registry_server["version"],
+                "MCP_REGISTRY_STATUS": (
+                    registry_status if isinstance(registry_status, str) else ""
+                ),
                 "MCP_PACKAGE_REGISTRY_TYPE": package["registryType"],
                 "MCP_PACKAGE_IDENTIFIER": package["identifier"],
                 "MCP_PACKAGE_VERSION": package["version"],

@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 import re
-from typing import Any
+from typing import Any, Literal
 
 from ai4papi.mcp.registry import MCPRegistryError, select_remote_endpoint
 
@@ -97,31 +97,28 @@ def _resolve_registry_arguments(
 
     return resolved
 
-def _is_registry_server_supported(registry_server: dict) -> bool:
-    """Return whether a Registry MCP supports remote or self deployment."""
+def get_registry_deployment_type(
+    registry_server: dict[str, Any],
+) -> Literal["remote", "self_deployed"]:
+    """Returns the deployment method PAPI will use for a supported Registry MCP."""
 
     # Try a compatible remote Streamable HTTP endpoint.
     if registry_server.get("remotes"):
         try:
             remote_endpoint = select_remote_endpoint(registry_server)
             if remote_endpoint is not None:
-                return True
+                return "remote"
         except MCPRegistryError:
-            # The remote endpoint is unsupported
             pass
 
-    # Check whether a valid npm package can be deployed.
-    try:
-        package = select_npm_mcp_package(registry_server)
+    package = select_npm_mcp_package(registry_server)
 
-        # Validate that its command, arguments and environment 
-        # can actually be built.
-        build_npm_mcp_command(package)
+    # Validate that its command, arguments and environment 
+    # can actually be built.
+    build_npm_mcp_command(package)
+    return "self_deployed"
 
-        return True
-    except MCPPackageNotDeployableError:
-        return False
-    
+
 def build_npm_mcp_command(package: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
     """Build the pinned direct npx command and package environment."""
 

@@ -1,6 +1,6 @@
 import fastapi
 
-from . import chat, keys, mcp_platform, mcp_self
+from . import chat, keys, mcp_platform, mcp_self, mcp_user
 
 router = fastapi.APIRouter()
 
@@ -23,3 +23,5 @@ router.include_router(
     router=mcp_platform.router,
     prefix="/llm",
 )
+
+router.include_router(router=mcp_user.router, prefix="/llm")

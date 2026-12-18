@@ -182,8 +182,17 @@ More details can be found in the [API docs](https://api.cloud.ai4eosc.eu/docs).
 * `/v1/deployments/`: (🔒)
    deploy modules/tools in the platform to perform trainings
 
-* `/v1/llm/mcp`: (🔒)
-   register, deploy, list and delete MCP servers through LiteLLM and Nomad
+* `/v1/llm/mcp/self`:
+   list cached, active MCP servers supported by the platform
+
+* `/v1/llm/mcp/user`: (🔒)
+   list, create and delete MCP servers accessible to the authenticated user
+
+* `/v1/llm/mcp/platform`: (🌐|🔒)
+   list public MCP servers
+
+  Listing public platform MCPs does not require signing in. Creating or deleting
+  an MCP requires authentication.
 
 * `/v1/stats/deployments/`: (🔒)
   retrieve usage stats for users and overall platform.

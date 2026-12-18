@@ -4,7 +4,12 @@ from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
 
-from ai4papi.mcp.packages import _is_registry_server_supported
+from ai4papi.mcp.packages import (
+    MCPPackageNotDeployableError,
+    _is_registry_server_supported,
+    get_registry_deployment_type,
+)
+from ai4papi.mcp.metadata import build_mcp_list_item
 from ai4papi.mcp.registry import (
     MCPRegistryClient,
     MCPRegistryError,
@@ -12,6 +17,11 @@ from ai4papi.mcp.registry import (
 )
 
 SEARCHABLE_FIELDS = ("name", "title", "description")
+STATUS_MAP = {
+    "active": "healthy",
+    "deprecated": "unknown",
+    "deleted": "unhealthy",
+}
 
 
 def _build_search_text(server: dict[str, Any]) -> str:
@@ -35,6 +45,7 @@ class MCPRegistryCatalog:
         """Fetch all pages and atomically replace the active supported catalog."""
         with self._refresh_lock:
             servers: list[dict[str, Any]] = []
+            search_texts: list[str] = []
             seen_names: set[str] = set()
             seen_cursors: set[str] = set()
             cursor = None
@@ -58,8 +69,9 @@ class MCPRegistryCatalog:
                         raise MCPRegistryError(
                             "The MCP registry returned an invalid server entry."
                         )
+                    registry_status = metadata.get("status")
                     if (
-                        metadata.get("status") != "active"
+                        registry_status not in STATUS_MAP
                         or metadata.get("isLatest") is not True
                     ):
                         continue
@@ -72,8 +84,35 @@ class MCPRegistryCatalog:
                     ):
                         continue
 
+                    try:
+                        deployment_type = get_registry_deployment_type(server)
+                    except MCPPackageNotDeployableError:
+                        continue
+
                     seen_names.add(name)
-                    servers.append(entry)
+                    title = server.get("title")
+                    description = server.get("description")
+                    version = server.get("version")
+                    website_url = server.get("websiteUrl")
+                    servers.append(
+                        build_mcp_list_item(
+                            id=name,
+                            name=name,
+                            title=title if isinstance(title, str) else None,
+                            description=(
+                                description if isinstance(description, str) else None
+                            ),
+                            version=version if isinstance(version, str) else None,
+                            litellm_status=None,
+                            source_id=name,
+                            source_status=STATUS_MAP[registry_status],
+                            source_url=(
+                                website_url if isinstance(website_url, str) else None
+                            ),
+                            deployment_type=deployment_type,
+                        )
+                    )
+                    search_texts.append(_build_search_text(server))
 
                 next_cursor = page["metadata"].get("nextCursor")
                 if not next_cursor:
@@ -85,9 +124,6 @@ class MCPRegistryCatalog:
 
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
-
-            # Normalize once per refresh instead of on every search request.
-            search_texts = [_build_search_text(entry["server"]) for entry in servers]
 
             with self._lock:
                 self._servers = servers
